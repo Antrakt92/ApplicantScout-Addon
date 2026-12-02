@@ -48,13 +48,14 @@ def test_luals_gate_is_version_locked_and_fails_closed():
 
 
 def test_luals_gate_rejects_reported_problem_even_with_zero_exit(tmp_path):
+    version = json.loads(_read("scripts/tool-version-locks.json"))["luaLanguageServer"]["version"]
     fake_luals = tmp_path / "fake-luals.cmd"
     fake_luals.write_text(
         "\n".join(
             (
                 "@echo off",
                 'if "%~1"=="--version" (',
-                "  echo 3.19.1-dev",
+                f"  echo {version}-dev",
                 "  exit /b 0",
                 ")",
                 "echo Diagnosis completed, 1 problem found",
@@ -84,13 +85,14 @@ def test_luals_gate_rejects_reported_problem_even_with_zero_exit(tmp_path):
 
 
 def test_luals_gate_rejects_an_insensitive_clean_reporter(tmp_path):
+    version = json.loads(_read("scripts/tool-version-locks.json"))["luaLanguageServer"]["version"]
     fake_luals = tmp_path / "fake-luals.cmd"
     fake_luals.write_text(
         "\n".join(
             (
                 "@echo off",
                 'if "%~1"=="--version" (',
-                "  echo 3.19.1-dev",
+                f"  echo {version}-dev",
                 "  exit /b 0",
                 ")",
                 "echo Diagnosis completed, no problems found",
