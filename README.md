@@ -102,8 +102,8 @@ link, press **Ctrl+C**, then paste it into your browser outside the game.
    to create a free Warcraft Logs API client. Enter its Client ID/Secret in
    companion Settings and use **Test WCL** to check them.
 4. Select the active WoW `_retail_\Screenshots` folder in companion Settings.
-5. Reload WoW, then host a Mythic+ or raid listing, or join a group and select
-   **Party** in the companion.
+5. Reload WoW, then host a Mythic+ or raid listing. When you join a group,
+   the companion opens **Party** while WoW is in focus.
 
 For a manual addon install, extract the packaged ZIP so the TOC is at
 `_retail_\Interface\AddOns\ApplicantScout\ApplicantScout.toc`.

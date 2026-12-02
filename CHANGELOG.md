@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.14.12 - 02-Dec-2026 — Retail 12.1.7 and faster Party access
+
+Paired release with ApplicantScout Companion `0.25.0`.
+
+### Addon
+
+- Support Retail 12.1.7 and keep party names flowing while WoW is still resolving specializations or access to Group Finder.
+- Preserve newer roster updates and manual resyncs when an earlier screenshot finishes late. Leave screenshot settings alone when a manual capture is already in progress.
+- Keep the QR frame in position when UI scale changes and leave the Group Finder form untouched while ApplicantScout is disabled.
+
+### Companion
+
+- Open Party on joining a group while WoW is in focus. Show member names first and fill in rankings as they arrive. A manual collapse stays in effect for that group.
+- Clear stale raid context after a roster transition and count each Mythic+ dungeon once when ranking data contains duplicates.
+- Recover missed Windows screenshot notifications and keep cached results available during Warcraft Logs sign-in retries.
+- The screenshot and QR format remains compatible with previous supported versions.
+
 ## 0.14.11 - 18-Nov-2026 — Faster party updates and more reliable captures
 
 Paired release with ApplicantScout Companion `0.24.9`.
