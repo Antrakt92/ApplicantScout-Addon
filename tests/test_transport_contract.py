@@ -2468,7 +2468,7 @@ def test_qr_build_failure_fragments_complete_payload_without_roster_omission():
 
     assert reliable_gate_idx < overflow_idx < terminal_failure_idx < full_matrix_idx
     assert "lastSnapshotHash = h" not in terminal_failure_block
-    assert "pendingShotDirty = dirtySinceBuildStarted and true or false" in terminal_failure_block
+    assert "pendingShotDirty = dirtySinceBuildStarted or retryBudgetRemaining" in terminal_failure_block
     assert (
         "BuildPayload(entry, applicantIDs, terminalClear, lfgUnavailable, true)"
         not in screenshot_body
@@ -4392,6 +4392,28 @@ def test_persistent_screenshot_exceptions_exhaust_bounded_attempts(pytestconfig)
     assert "snapshot paused until data changes or /apscout shotnow" in output
     assert output.splitlines()[-1] == (
         "ok qr-capture-lifecycle mode=screenshot-always-fail shots=0 attempts=2"
+    )
+
+
+@pytest.mark.parametrize("mode", [
+    "qr-build-park", "qr-overflow-park", "qr-watchdog-park", "qr-watchdog-park-dirty",
+])
+def test_nonterminal_qr_build_failures_park_until_data_changes(pytestconfig, mode):
+    output = _run_lua_script(pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, mode).strip()
+    if mode == "qr-watchdog-park":
+        assert "snapshot paused until data changes or /apscout shotnow" in output
+    elif mode == "qr-watchdog-park-dirty":
+        assert "checking for newer snapshot data" in output
+    assert output.splitlines()[-1] == (
+        f"ok qr-capture-lifecycle mode={mode} shots=2 attempts=2"
+    )
+
+
+@pytest.mark.parametrize("mode", ["lfg-roster-fallback", "lfg-roster-overflow"])
+def test_unknown_lfg_keeps_confirmed_roster_transport_available(pytestconfig, mode):
+    output = _run_lua_script(pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, mode).strip()
+    assert output.splitlines()[-1] == (
+        f"ok qr-capture-lifecycle mode={mode} shots=6 attempts=6"
     )
 
 

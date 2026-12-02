@@ -421,6 +421,22 @@ entryCreationKeyState.ClearScreenshotFailureState = function()
     entryCreationKeyState.screenshotFailureAttemptCount = 0
 end
 
+entryCreationKeyState.ScreenshotFailureBudgetExhausted = function(hash)
+    return entryCreationKeyState.screenshotFailureHash == hash
+        and (entryCreationKeyState.screenshotFailureAttemptCount or 0)
+            >= entryCreationKeyState.SCREENSHOT_FAILURE_MAX_ATTEMPTS
+end
+
+entryCreationKeyState.RecordScreenshotFailure = function(hash)
+    if entryCreationKeyState.screenshotFailureHash ~= hash then
+        entryCreationKeyState.screenshotFailureHash = hash
+        entryCreationKeyState.screenshotFailureAttemptCount = 0
+    end
+    entryCreationKeyState.screenshotFailureAttemptCount =
+        (entryCreationKeyState.screenshotFailureAttemptCount or 0) + 1
+    return not entryCreationKeyState.ScreenshotFailureBudgetExhausted(hash)
+end
+
 -- ───────────────────────────────────────────────────────────
 -- helpers
 
@@ -6157,7 +6173,8 @@ entryCreationKeyState.StartQROverflowTransport = function(
     dirtyGeneration,
     applicantCount,
     rosterIncomplete,
-    quietSignature
+    quietSignature,
+    lfgUnavailable
 )
     if type(logicalPayload) ~= "string" or #logicalPayload < 13 then
         return nil, "complete APS1 payload is unavailable"
@@ -6198,6 +6215,7 @@ entryCreationKeyState.StartQROverflowTransport = function(
         applicantCount = applicantCount or 0,
         rosterIncomplete = rosterIncomplete == true,
         quietSignature = quietSignature,
+        lfgUnavailable = lfgUnavailable == true,
         failure = nil,
     }
     entryCreationKeyState.qrOverflowState = state
@@ -6892,6 +6910,8 @@ entryCreationKeyState.ClearQRTransportJob = function(jobGen)
     entryCreationKeyState.qrCaptureInProgress = false
     entryCreationKeyState.qrPaintDirtyDuringPaint = false
     entryCreationKeyState.qrTransportJobStartedAt = nil
+    entryCreationKeyState.qrTransportJobSnapshotHash = nil
+    entryCreationKeyState.qrTransportJobDirtyGeneration = nil
     entryCreationKeyState.qrTransportJobCaptureRequestedAt = nil
     entryCreationKeyState.qrTransportJobTerminalClear = false
     entryCreationKeyState.qrTransportJobTerminalClearDispatchRefunded = false
@@ -7092,13 +7112,22 @@ entryCreationKeyState.RecoverStalledQRTransport = function(now)
         screenshotResultHandler(false, "result timeout", true)
         return true
     end
+    local jobDirtyGeneration = entryCreationKeyState.qrTransportJobDirtyGeneration
+    local dirtySinceJob = entryCreationKeyState.qrPaintDirtyDuringPaint
+        or (jobDirtyGeneration ~= nil
+            and (entryCreationKeyState.transportDirtyGeneration or 0) ~= jobDirtyGeneration)
+    local retryBudgetRemaining = true
     if wasTerminalClear then
         entryCreationKeyState.RecordTerminalClearPreCaptureFailureForCurrentJob()
+    elseif entryCreationKeyState.qrTransportJobSnapshotHash ~= nil then
+        retryBudgetRemaining = entryCreationKeyState.RecordScreenshotFailure(
+            entryCreationKeyState.qrTransportJobSnapshotHash
+        )
     end
     entryCreationKeyState.qrPaintJobGen = (entryCreationKeyState.qrPaintJobGen or 0) + 1
     entryCreationKeyState.ClearQRTransportJob()
     _ReleaseForceVisibleShotLease(qrForceVisibleShotGen)
-    pendingShotDirty = true
+    pendingShotDirty = retryBudgetRemaining or dirtySinceJob
     entryCreationKeyState.qrTransportRecoveryCount =
         (entryCreationKeyState.qrTransportRecoveryCount or 0) + 1
     entryCreationKeyState.qrTransportLastRecoveryReason = phase .. " timeout"
@@ -7108,15 +7137,25 @@ entryCreationKeyState.RecoverStalledQRTransport = function(now)
        and (not lastPrintAt
             or now - lastPrintAt >= entryCreationKeyState.QR_RECOVERY_NOTICE_COOLDOWN_S) then
         entryCreationKeyState.qrTransportLastRecoveryPrintAt = now
-        APSPrint("WARN: recovered stalled QR " .. phase
-            .. " job; retrying latest snapshot (/apscout shotnow for fresh)")
+        local action
+        if wasTerminalClear then
+            action = entryCreationKeyState.TerminalClearRetryBudgetRemaining()
+                and "retrying terminal clear" or "terminal-clear retries exhausted"
+        elseif retryBudgetRemaining then
+            action = "retrying latest snapshot"
+        elseif dirtySinceJob then
+            action = "checking for newer snapshot data"
+        else
+            action = "snapshot paused until data changes or /apscout shotnow"
+        end
+        APSPrint("WARN: recovered stalled QR " .. phase .. " job; " .. action)
     end
 
     if wasTerminalClear and not isSessionActive then
         entryCreationKeyState.ScheduleTerminalClearRetry(
             entryCreationKeyState.terminalClearSessionGen
         )
-    else
+    elseif pendingShotDirty then
         MarkDirty("qrwatchdog")
     end
     return true
@@ -7241,13 +7280,22 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
             end
         end
         if lfgReadsAllowed and not listingStateKnown then
-            -- Unknown is not an empty listing. Building a nil-entry payload
-            -- here would clear applicants even though the session/cache were
-            -- correctly preserved by CheckSessionTransition.
-            queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
-            return
+            local overflow = entryCreationKeyState.qrOverflowState
+            if _HasGroupRosterForTransport() ~= true
+               or (overflow and not overflow.lfgUnavailable) then
+                -- A hosted multipart transfer must wait for listing-epoch
+                -- reconciliation. No clean group means no fallback authority.
+                queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
+                return
+            end
         end
     end
+    local lfgUnavailable = isSessionActive
+       and not terminalClear
+       and (not lfgReadsAllowed or not listingStateKnown)
+    -- A partial listing can contain a table without an authoritative identity.
+    -- Withhold that table and applicants while the roster remains independent.
+    if lfgUnavailable then entry = nil end
     local applicantIDs = {}
     if entry and lfgReadsAllowed then
         local applicantsOK, rawApplicantIDs = pcall(C_LFGList.GetApplicants)
@@ -7258,9 +7306,6 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
             applicantIDs = nil
         end
     end
-    local lfgUnavailable = isSessionActive
-       and not terminalClear
-       and not lfgReadsAllowed
     local rosterLoadDeferredByOverflow = not force
         and not terminalClear
         and entryCreationKeyState.qrOverflowState ~= nil
@@ -7305,6 +7350,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
     local logicalPayload = latestPayload
     local payloadDirtyGeneration = latestDirtyGeneration
     local payloadApplicantCount = entryCreationKeyState.lastPayloadApplicantCount
+    local payloadLFGUnavailable = lfgUnavailable
     local payloadRosterIncomplete = rosterLoadDeferred
         or entryCreationKeyState.lastPayloadRosterIncomplete
     local quietSignature = entryCreationKeyState.lastPayloadQuietFullPartySignature
@@ -7321,10 +7367,9 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         -- never assemble.
         local newerQueued =
             latestPayload == nil or latestHash ~= overflowState.logicalHash
-        if newerQueued and overflowState.pass > 1 then
-            -- The first complete pass is already recoverable. Do not spend a
-            -- whole redundant pass on stale bytes once a newer logical state
-            -- is known; start its normal/full-or-fragment path immediately.
+        if newerQueued and (overflowState.pass > 1
+            or entryCreationKeyState.ScreenshotFailureBudgetExhausted(overflowState.logicalHash)) then
+            -- A completed or exhausted pass must give way to newer data.
             entryCreationKeyState.ClearQROverflowTransport("superseded")
             overflowState = nil
         else
@@ -7336,6 +7381,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         h = overflowState.logicalHash
         payloadDirtyGeneration = overflowState.dirtyGeneration
         payloadApplicantCount = overflowState.applicantCount
+        payloadLFGUnavailable = overflowState.lfgUnavailable
         payloadRosterIncomplete = overflowState.rosterIncomplete
         quietSignature = overflowState.quietSignature
         payload = entryCreationKeyState.BuildQROverflowFragment(overflowState)
@@ -7361,19 +7407,13 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         return
     end
 
-    if force then
-        -- Explicit support/terminal shots always get a fresh bounded attempt.
+    if force or entryCreationKeyState.screenshotFailureHash ~= h then
+        -- New data and explicit requests get a fresh budget. Event churn that
+        -- serializes to the same bytes must not restart a persistent failure.
         entryCreationKeyState.ClearScreenshotFailureState()
-    elseif entryCreationKeyState.screenshotFailureHash == h then
-        if (entryCreationKeyState.screenshotFailureAttemptCount or 0)
-           >= entryCreationKeyState.SCREENSHOT_FAILURE_MAX_ATTEMPTS then
-            pendingShotDirty = false
-            return
-        end
-    else
-        -- A new payload gets its own bounded retry budget. Event churn that
-        -- serializes to the same bytes must not restart a persistent failure loop.
-        entryCreationKeyState.ClearScreenshotFailureState()
+    elseif entryCreationKeyState.ScreenshotFailureBudgetExhausted(h) then
+        pendingShotDirty = false
+        return
     end
     -- WHY: companion cannot ACK successful decode. One malformed screenshot can
     -- otherwise suppress a changed listing or roster snapshot until another event.
@@ -7441,6 +7481,8 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
     entryCreationKeyState.qrCaptureInProgress = false
     entryCreationKeyState.qrPaintDirtyDuringPaint = false
     entryCreationKeyState.qrTransportJobStartedAt = GetTime()
+    entryCreationKeyState.qrTransportJobSnapshotHash = h
+    entryCreationKeyState.qrTransportJobDirtyGeneration = payloadDirtyGeneration
     entryCreationKeyState.qrTransportJobTerminalClear = terminalClear and true or false
     entryCreationKeyState.qrTransportJobTerminalClearDispatchRefunded = false
     entryCreationKeyState.qrTransportJobTerminalClearPreCaptureFailureRecorded = false
@@ -7471,10 +7513,13 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                 overflowState.failure = "fragment paint failed"
                 entryCreationKeyState.qrOverflowLastFailure = overflowState.failure
             end
-            pendingShotDirty = dirtySincePaintStarted and true or false
+            local retryBudgetRemaining = false
             if terminalClearSessionGen then
                 entryCreationKeyState.RecordTerminalClearPreCaptureFailureForCurrentJob()
+            else
+                retryBudgetRemaining = entryCreationKeyState.RecordScreenshotFailure(h)
             end
+            pendingShotDirty = dirtySincePaintStarted or retryBudgetRemaining
             entryCreationKeyState.ClearQRTransportJob(jobGen)
             if terminalClearSessionGen then
                 entryCreationKeyState.ScheduleTerminalClearRetry(
@@ -7599,16 +7644,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                 -- Do not commit dedup/delivery state for a capture that never
                 -- completed. The pending drain retries the same payload after
                 -- the normal throttle instead of treating it as delivered.
-                if entryCreationKeyState.screenshotFailureHash == h then
-                    entryCreationKeyState.screenshotFailureAttemptCount =
-                        (entryCreationKeyState.screenshotFailureAttemptCount or 0) + 1
-                else
-                    entryCreationKeyState.screenshotFailureHash = h
-                    entryCreationKeyState.screenshotFailureAttemptCount = 1
-                end
-                local retryBudgetRemaining =
-                    entryCreationKeyState.screenshotFailureAttemptCount
-                    < entryCreationKeyState.SCREENSHOT_FAILURE_MAX_ATTEMPTS
+                local retryBudgetRemaining = entryCreationKeyState.RecordScreenshotFailure(h)
                 pendingShotDirty = false
                 if not terminalClearSessionGen then
                     pendingShotDirty = dirtySincePayload or retryBudgetRemaining
@@ -7654,7 +7690,9 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                 if not force and quietSignature then
                     entryCreationKeyState.lastQuietFullPartySignature = quietSignature
                 end
-                entryCreationKeyState.lastEmittedApplicantCount = payloadApplicantCount
+                if not payloadLFGUnavailable then
+                    entryCreationKeyState.lastEmittedApplicantCount = payloadApplicantCount
+                end
                 entryCreationKeyState.lastEmittedRosterIncomplete = payloadRosterIncomplete
                 if not dirtySincePayload then
                     entryCreationKeyState.ClearRosterCompositionChanged()
@@ -7787,7 +7825,8 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                     payloadDirtyGeneration,
                     payloadApplicantCount,
                     payloadRosterIncomplete,
-                    quietSignature
+                    quietSignature,
+                    payloadLFGUnavailable
                 )
             if startedState then
                 overflowState = startedState
@@ -7812,11 +7851,14 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
             local dirtySinceBuildStarted =
                 (entryCreationKeyState.qrPaintDirtyDuringPaint and not force)
                 or (entryCreationKeyState.transportDirtyGeneration or 0) ~= payloadDirtyGeneration
+            local retryBudgetRemaining = false
             if terminalClearSessionGen then
                 entryCreationKeyState.RecordTerminalClearPreCaptureFailureForCurrentJob()
+            else
+                retryBudgetRemaining = entryCreationKeyState.RecordScreenshotFailure(h)
             end
             entryCreationKeyState.ClearQRTransportJob(jobGen)
-            pendingShotDirty = dirtySinceBuildStarted and true or false
+            pendingShotDirty = dirtySinceBuildStarted or retryBudgetRemaining
             if overflowInUse and overflowState then
                 overflowState.failure = lastQREncodeError or "fragment QR build failed"
                 entryCreationKeyState.qrOverflowLastFailure = overflowState.failure
@@ -7862,6 +7904,8 @@ end
 if type(_addonNS.ApplicantScoutFixtureHarness) == "table" then
     _addonNS.ApplicantScoutFixtureHarness.MaybeTriggerScreenshot =
         MaybeTriggerScreenshot
+    _addonNS.ApplicantScoutFixtureHarness.RecoverStalledQRTransport =
+        entryCreationKeyState.RecoverStalledQRTransport
     _addonNS.ApplicantScoutFixtureHarness.ResolveGameplayActivityState =
         entryCreationKeyState.ResolveGameplayActivityState
     _addonNS.ApplicantScoutFixtureHarness.AgeCurrentQRBuildForFixture =

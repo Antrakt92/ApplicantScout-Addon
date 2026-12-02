@@ -20,6 +20,10 @@ assert(fixture_mode == "applicants"
        or fixture_mode == "roster-join-inspect"
        or fixture_mode == "screenshot-failure"
        or fixture_mode == "screenshot-always-fail"
+       or fixture_mode == "qr-build-park"
+       or fixture_mode == "qr-overflow-park"
+       or fixture_mode == "qr-watchdog-park"
+       or fixture_mode == "qr-watchdog-park-dirty"
        or fixture_mode == "cvar-read-error"
        or fixture_mode == "cvar-write-error"
        or fixture_mode == "cvar-always-fail"
@@ -57,6 +61,8 @@ assert(fixture_mode == "applicants"
        or fixture_mode == "overflow-terminal"
        or fixture_mode == "listing-recreate"
        or fixture_mode == "lfg-read-transient"
+       or fixture_mode == "lfg-roster-fallback"
+       or fixture_mode == "lfg-roster-overflow"
        or fixture_mode == "lfg-read-partial-identity"
        or fixture_mode == "lfg-read-recreate-race"
        or fixture_mode == "activity-info-transient"
@@ -183,7 +189,13 @@ local forced_lockdown_transition = fixture_mode == "forced-lockdown-transition"
 local gameplay_loading_midflight = gameplay_loading_during_paint
     or gameplay_loading_during_settle
     or gameplay_loading_awaiting
-local wide_applicants = overflow_mode or listing_recreate
+env.qrWatchdog = fixture_mode == "qr-watchdog-park" or fixture_mode == "qr-watchdog-park-dirty"
+env.qrFailureMode = fixture_mode == "qr-build-park"
+    or fixture_mode == "qr-overflow-park"
+    or env.qrWatchdog
+env.lfgRosterFallback = fixture_mode == "lfg-roster-fallback"
+env.lfgRosterOverflow = fixture_mode == "lfg-roster-overflow"
+local wide_applicants = overflow_mode or listing_recreate or fixture_mode == "qr-overflow-park"
 
 -- Default mode reproduces the live report: two people and five applicants.
 -- Roster-only mode keeps a full party and removes every applicant.
@@ -195,11 +207,20 @@ end
 gameplay_group_member_count_calls = 0
 GetNumGroupMembers = function()
     gameplay_group_member_count_calls = gameplay_group_member_count_calls + 1
+    if env.lfgRosterOverflow then return 40 end
     if roster_only then return 5 end
     if lfg_read_transient or lfg_read_partial_identity then return 0 end
     return 2
 end
-IsInRaid = function() return false end
+IsInRaid = function() return env.lfgRosterOverflow end
+if env.lfgRosterOverflow then
+    for i = 1, 40 do
+        env.unit_data["raid" .. i] = {
+            name = "Member" .. i, realm = "Ravencrest", guid = "Player-Raid-" .. i,
+            class = "MAGE", classID = 8, specID = 63, role = "DAMAGER",
+        }
+    end
+end
 local combat_active = gameplay_combat
 local combat_api_unavailable = false
 local challenge_active = gameplay_challenge_reload
@@ -228,10 +249,14 @@ if wide_applicants then
 end
 C_LFGList.HasActiveEntryInfo = function()
     gameplay_lfg_read_calls = gameplay_lfg_read_calls + 1
+    if env.lfgRosterOverflow then error("injected unreadable listing probe") end
     return fixture_mode ~= "roster-join-inspect"
 end
 C_LFGList.GetActiveEntryInfo = function()
     gameplay_lfg_read_calls = gameplay_lfg_read_calls + 1
+    if env.lfgRosterPhase == "unknown" then
+        return { name = "Unverified listing", comment = "Must not be exported" }
+    end
     return {
         activityIDs = { 401 },
         questID = 0,
@@ -241,6 +266,9 @@ C_LFGList.GetActiveEntryInfo = function()
 end
 C_LFGList.GetApplicants = function()
     gameplay_lfg_read_calls = gameplay_lfg_read_calls + 1
+    if env.lfgRosterPhase == "unknown" or env.lfgRosterOverflow then
+        env.unexpectedApplicantRead = true
+    end
     if partial_debug then error("injected unavailable applicant surface") end
     return applicant_ids
 end
@@ -394,6 +422,13 @@ Screenshot = function()
         quality = cvars.screenshotQuality,
     }
     local transport_state = harness and harness.QRTransportState()
+    if env.lfgRosterFallback or env.lfgRosterOverflow then
+        local multipart = transport_state and transport_state.overflowState
+        env.lfgRosterWires = env.lfgRosterWires or {}
+        env.lfgRosterWires[#env.lfgRosterWires + 1] = multipart and multipart.logicalPayload
+            or env.lfgRosterEncodedWire
+        if multipart then env.lfgRosterChunkCount = multipart.chunkCount end
+    end
     if terminal_repeat_disable
        and transport_state
        and transport_state.terminalClearDispatchCount > 0 then
@@ -629,6 +664,9 @@ qr_chunk("ApplicantScout", qr_namespace)
 local original_qrcode = assert(qr_namespace.QR.qrcode)
 qr_namespace.QR.qrcode = function(...)
     qr_encode_calls = qr_encode_calls + 1
+    if env.qrFailureMode and not env.qrFailureLifted then
+        return false, "injected nonterminal QR build failure"
+    end
     if terminal_pre_capture_kind == "build-failure"
        and regression_state.terminalPreCapture.started
        and not regression_state.terminalPreCapture.injectionReleased then
@@ -639,6 +677,10 @@ qr_namespace.QR.qrcode = function(...)
     return ok, result
 end
 local original_qrcode_async = assert(qr_namespace.QR.qrcodeAsync)
+env.ReadQRWire = function(data)
+    if data:sub(1, 4) == "APS1" then return data end
+    return (data:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end))
+end
 qr_namespace.QR.qrcodeAsync = function(
     data,
     ec_level,
@@ -648,6 +690,16 @@ qr_namespace.QR.qrcodeAsync = function(
     on_complete
 )
     qr_encode_calls = qr_encode_calls + 1
+    if env.qrFailureMode and not env.qrFailureLifted then
+        if not env.qrWatchdog then
+            schedule(function() on_complete(false, "injected nonterminal QR build failure") end)
+        end
+        return
+    end
+    if env.lfgRosterOverflow and env.ReadQRWire(data):byte(5) ~= 0x0A then
+        schedule(function() on_complete(false, "injected whole-frame render limit") end)
+        return
+    end
     if terminal_pre_capture_kind == "build-failure"
        and regression_state.terminalPreCapture.started
        and not regression_state.terminalPreCapture.injectionReleased then
@@ -663,7 +715,10 @@ qr_namespace.QR.qrcodeAsync = function(
         schedule,
         is_cancelled,
         function(ok, result)
-            if ok then qr_encode_successes = qr_encode_successes + 1 end
+            if ok then
+                qr_encode_successes = qr_encode_successes + 1
+                if env.lfgRosterFallback then env.lfgRosterEncodedWire = env.ReadQRWire(data) end
+            end
             return on_complete(ok, result)
         end
     )
@@ -1124,6 +1179,7 @@ local forced_lockdown_lfg_reads_before = nil
 for _ = 1, (overflow_interaction_close
              or overflow_interaction_close_awaiting) and 5000
         or (overflow_mode or listing_recreate) and 2500
+        or env.lfgRosterOverflow and 800
         or (screenshot_event_timeout or screenshot_late_timeout) and 650 or 360 do
     now = now + frame_step
     local holdTerminalWatchdogTimers = terminal_pre_capture_kind == "watchdog"
@@ -1139,6 +1195,49 @@ for _ = 1, (overflow_interaction_close
             ticker.next_due = ticker.next_due + ticker.period
             ticker.callback()
         end
+    end
+
+    if env.qrWatchdog and not env.qrFailureLifted
+       and qr_encode_calls > (env.lastAgedBuildCount or 0) then
+        env.lastAgedBuildCount = qr_encode_calls
+        assert(harness.AgeCurrentQRBuildForFixture(20), "watchdog fixture has no active build")
+        if qr_encode_calls == 2 then
+            local dirty = fixture_mode == "qr-watchdog-park-dirty"
+            if dirty then harness.FireEvent("PLAYER_DIFFICULTY_CHANGED") end
+            -- Let this test observe both messages without advancing gameplay.
+            assert(harness.RecoverStalledQRTransport(now + 120),
+                "watchdog did not recover the active build")
+            assert(harness.QRTransportState().pendingShotDirty == dirty,
+                "watchdog exhaustion neither parked stable work nor preserved newer dirty work")
+        end
+    end
+
+    if env.qrFailureMode and now >= 1002 and not env.parkedEncodeCount then
+        local state = harness.QRTransportState()
+        assert(#screenshot_times == 0 and not state.paintInProgress
+               and state.screenshotFailureAttemptCount == 2,
+            "QR build failures did not park without acknowledging capture")
+        if fixture_mode == "qr-overflow-park" then
+            assert(state.overflowState and state.overflowState.pass == 1,
+                "failed overflow fixture did not establish the stale first pass")
+        end
+        env.parkedEncodeCount = qr_encode_calls
+    elseif env.parkedEncodeCount and now >= 1003 and not env.qrFailureLifted then
+        assert(qr_encode_calls == env.parkedEncodeCount,
+            "periodic polling rebuilt the same exhausted snapshot")
+        applicant_ids = {47}
+        wide_applicants = false
+        env.qrFailureLifted = true
+    end
+
+    if env.lfgRosterFallback and not env.lfgRosterPhase and #screenshot_times == 2 then
+        env.lfgRosterPhase = "unknown"
+        env.unit_data.party1.name = "ChangedFriend"
+    elseif env.lfgRosterPhase == "unknown" and #screenshot_times == 4 then
+        assert(harness.QRTransportState().lastEmittedApplicantCount == 5,
+            "unavailable listing overwrote authoritative applicant count")
+        env.lfgRosterPhase = "recovered"
+        applicant_ids = {}
     end
 
     if fixture_mode == "roster-join-inspect" then
@@ -2447,6 +2546,11 @@ elseif persistent_screenshot_failure then
     assert(state.screenshotFailureHash ~= nil
            and state.screenshotFailureAttemptCount == 2,
         "persistent failure did not exhaust the exact retry budget")
+elseif env.qrFailureMode then
+    local state = harness.QRTransportState()
+    assert(env.qrFailureLifted and #screenshot_times == 2 and screenshot_attempts == 2
+           and state.screenshotFailureAttemptCount == 0 and not state.overflowState,
+        "new data did not supersede the parked output and acquire a fresh budget")
 elseif screenshot_event_timeout then
     local state = harness.QRTransportState()
     assert(#screenshot_times == 0 and screenshot_attempts == 1,
@@ -3116,6 +3220,25 @@ elseif fixture_mode == "external-screenshot-during-waiter" then
            and state.deliverySnapshotHash == state.lastSnapshotHash
            and state.deliverySnapshotSendCount == 2,
         "overlap retry did not settle a clean bounded APS delivery")
+elseif env.lfgRosterFallback then
+    assert(#screenshot_times == 6 and not env.unexpectedApplicantRead,
+        "unknown listing blocked the healthy roster or allowed applicant reads")
+    for i = 3, 4 do
+        local wire = assert(env.lfgRosterWires[i])
+        assert(wire:byte(5) == 0x09 and wire:byte(8) == 0x02 and wire:byte(10) == 0,
+            "partial listing was not withheld from the roster-only v9 frame")
+        assert(wire:find("ChangedFriend", 1, true), "the roster change was not emitted")
+    end
+    assert(env.lfgRosterWires[5]:byte(8) == 0 and env.lfgRosterWires[5]:byte(10) == 1,
+        "clean hosted listing did not resume after the roster-only frames")
+elseif env.lfgRosterOverflow then
+    assert(env.lfgRosterChunkCount and #screenshot_times == env.lfgRosterChunkCount * 2
+           and not harness.QRTransportState().overflowState and not env.unexpectedApplicantRead,
+        "unreadable LFG blocked the roster-only multipart transfer")
+    for _, wire in ipairs(env.lfgRosterWires) do
+        assert(wire:byte(8) == 0x02 and wire:byte(10) == 0,
+            "roster-only multipart transfer emitted a listing or hid its unavailable flag")
+    end
 elseif fixture_mode == "roster-join-inspect" then
     assert(#screenshot_times >= 2
         and harness.QRTransportState().lastSnapshotHash ~= env.firstRosterHash,
