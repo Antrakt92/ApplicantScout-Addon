@@ -16,6 +16,7 @@ local fixture_mode = arg and arg[1] or "applicants"
 local restart_phase = fixture_mode == "restart-race" and arg and arg[2] or nil
 local idle_force_phase = fixture_mode == "disable-idle-force" and arg and arg[2] or nil
 assert(fixture_mode == "applicants"
+       or fixture_mode == "qr-position"
        or fixture_mode == "roster-only"
        or fixture_mode == "roster-join-inspect"
        or fixture_mode == "screenshot-failure"
@@ -575,8 +576,9 @@ local function frame_stub(name)
     function frame:HighlightText() end
     function frame:GetLeft() return 0 end
     function frame:GetTop() return self.height end
-    function frame:SetPoint()
+    function frame:SetPoint(_point, _relativeTo, _relativePoint, x, y)
         if self.name == "ApplicantScoutQRFrame" then
+            self.offsetX, self.offsetY = x, y
             qr_mutation_count = qr_mutation_count + 1
         end
     end
@@ -739,6 +741,64 @@ for _, frame in ipairs(frames) do
 end
 assert(event_frame, "addon event frame was not registered")
 event_frame.scripts.OnEvent(event_frame, "PLAYER_ENTERING_WORLD")
+if fixture_mode == "qr-position" then
+    local qr
+    for _, frame in ipairs(frames) do
+        if frame.name == "ApplicantScoutQRFrame" then qr = frame; break end
+    end
+    assert(qr, "world entry did not create the QR frame")
+    local parentScale, qrScale, frameLeft, frameTop = 1, 1, 0, 0
+    UIParent.GetEffectiveScale = function() return parentScale end
+    UIParent.GetLeft = function() return 20 end
+    UIParent.GetTop = function() return 1100 end
+    qr.GetEffectiveScale = function() return qrScale end
+    qr.GetLeft = function() return frameLeft end
+    qr.GetTop = function() return frameTop end
+    qr.StartMoving = function() end
+    qr.StopMovingOrSizing = function() end
+    IsAltKeyDown = function() return true end
+    print = function() end
+    SlashCmdList.APSCOUT("qrmove")
+
+    local function expectDrag(dx, dy, expectedX, expectedY)
+        frameLeft = UIParent:GetLeft() * parentScale / qrScale + dx
+        frameTop = UIParent:GetTop() * parentScale / qrScale + dy
+        qr.scripts.OnDragStart(qr)
+        qr.scripts.OnDragStop(qr)
+        local position = assert(ApplicantScoutDB.qrFramePosition, "drag did not save a position")
+        assert(position.x == expectedX and position.y == expectedY
+               and qr.offsetX == expectedX and qr.offsetY == expectedY,
+            string.format("drag at UI scale %.2f and QR scale %.2f saved %.1f, %.1f",
+                parentScale, qrScale, position.x, position.y))
+    end
+
+    expectDrag(32, -40, 32, -40)
+    parentScale = 0.8
+    expectDrag(32, -40, 32, -40)
+    expectDrag(1800, -1000, 1472, -800)
+    qrScale = 2
+    expectDrag(40, -60, 40, -60)
+    expectDrag(800, -500, 704, -368)
+
+    local saved = ApplicantScoutDB.qrFramePosition
+    parentScale = 0 / 0
+    qr.scripts.OnDragStart(qr)
+    qr.scripts.OnDragStop(qr)
+    assert(ApplicantScoutDB.qrFramePosition == saved, "unreadable scale replaced saved position")
+
+    parentScale, qrScale = 0.8, 1
+    qr.StopMovingOrSizing = function() error("temporary stop failure") end
+    qr.scripts.OnDragStart(qr)
+    qr.scripts.OnDragStop(qr)
+    assert(ApplicantScoutDB.qrFramePosition == saved, "failed drag stop replaced saved position")
+    qr.StopMovingOrSizing = function() end
+    expectDrag(42, -41, 42, -41)
+    SlashCmdList.APSCOUT("qrreset")
+    assert(ApplicantScoutDB.qrFramePosition == nil and qr.offsetX == 0 and qr.offsetY == 0,
+        "reset did not restore the default top-left anchor")
+    io.write("ok qr capture position\n")
+    return
+end
 assert(cvars.screenshotFormat == "png" and cvars.screenshotQuality == "3",
     "PLAYER_ENTERING_WORLD changed screenshot CVars before a capture")
 assert(event_frame.events.LOADING_SCREEN_ENABLED

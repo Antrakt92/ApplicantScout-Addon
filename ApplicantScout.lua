@@ -1732,7 +1732,7 @@ end
 -- black-rectangle textures draws the QR data.
 local function _IsFinitePositionNumber(v)
     local POSITION_LIMIT = 100000
-    return type(v) == "number" and v == v
+    return not IsSecretValue(v) and type(v) == "number" and v == v
            and v > -POSITION_LIMIT and v < POSITION_LIMIT
 end
 
@@ -1745,21 +1745,31 @@ local function _NormalizeQRPosition(pos)
     return x, y, true
 end
 
-local function _ClampQRPosition(x, y, frameSize)
+entryCreationKeyState.GetQRParentToFrameScale = function()
+    if not (qrFrame and UIParent and qrFrame.GetEffectiveScale
+            and UIParent.GetEffectiveScale) then return nil end
+    local parentScale, frameScale = UIParent:GetEffectiveScale(), qrFrame:GetEffectiveScale()
+    if not (_IsFinitePositionNumber(parentScale) and parentScale > 0
+            and _IsFinitePositionNumber(frameScale) and frameScale > 0) then
+        return nil
+    end
+    -- SetPoint offsets and the QR frame's bounds use the QR frame's own units.
+    local scale = parentScale / frameScale
+    if _IsFinitePositionNumber(scale) and scale > 0 then return scale end
+    return nil
+end
+
+local function _ClampQRPosition(x, y, frameSize, parentToFrameScale)
+    if not parentToFrameScale then return x, y end
     frameSize = _IsFinitePositionNumber(frameSize) and frameSize or 64
-    local parentW = UIParent and UIParent:GetWidth() or 0
-    local parentH = UIParent and UIParent:GetHeight() or 0
-    if not _IsFinitePositionNumber(parentW) or parentW <= 0 then parentW = frameSize end
-    if not _IsFinitePositionNumber(parentH) or parentH <= 0 then parentH = frameSize end
-
-    local maxX = parentW - frameSize
-    local minY = frameSize - parentH
-    if maxX < 0 then maxX = 0 end
-    if minY > 0 then minY = 0 end
-
-    if x < 0 then x = 0 elseif x > maxX then x = maxX end
-    if y > 0 then y = 0 elseif y < minY then y = minY end
-    return x, y
+    local parentW, parentH = UIParent:GetWidth(), UIParent:GetHeight()
+    if _IsFinitePositionNumber(parentW) and parentW > 0 then
+        x = math.min(x, math.max(0, parentW * parentToFrameScale - frameSize))
+    end
+    if _IsFinitePositionNumber(parentH) and parentH > 0 then
+        y = math.max(y, math.min(0, frameSize - parentH * parentToFrameScale))
+    end
+    return math.max(0, x), math.min(0, y)
 end
 
 local function _GetQRFrameSize()
@@ -1773,23 +1783,25 @@ end
 local function _ApplyQRFramePosition()
     if not qrFrame then return end
     local x, y = _NormalizeQRPosition(ApplicantScoutDB and ApplicantScoutDB.qrFramePosition)
-    x, y = _ClampQRPosition(x, y, _GetQRFrameSize())
+    x, y = _ClampQRPosition(x, y, _GetQRFrameSize(), entryCreationKeyState.GetQRParentToFrameScale())
     qrFrame:ClearAllPoints()
     qrFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, y)
 end
 
 local function _SaveQRFramePositionFromFrame()
     if not (qrFrame and ApplicantScoutDB) then return false end
+    local parentToFrameScale = entryCreationKeyState.GetQRParentToFrameScale()
+    if not parentToFrameScale then return false end
     local frameLeft, frameTop = qrFrame:GetLeft(), qrFrame:GetTop()
-    local parentLeft = UIParent and UIParent:GetLeft() or 0
-    local parentTop = UIParent and UIParent:GetTop() or (UIParent and UIParent:GetHeight() or 0)
+    local parentLeft, parentTop = UIParent:GetLeft(), UIParent:GetTop()
     if not (_IsFinitePositionNumber(frameLeft) and _IsFinitePositionNumber(frameTop)
             and _IsFinitePositionNumber(parentLeft) and _IsFinitePositionNumber(parentTop)) then
         return false
     end
-    local x = frameLeft - parentLeft
-    local y = frameTop - parentTop
-    x, y = _ClampQRPosition(x, y, _GetQRFrameSize())
+    local x = frameLeft - parentLeft * parentToFrameScale
+    local y = frameTop - parentTop * parentToFrameScale
+    if not (_IsFinitePositionNumber(x) and _IsFinitePositionNumber(y)) then return false end
+    x, y = _ClampQRPosition(x, y, _GetQRFrameSize(), parentToFrameScale)
     if x == 0 and y == 0 then
         ApplicantScoutDB.qrFramePosition = nil
     else
@@ -1807,7 +1819,7 @@ end
 local function _CurrentQRPositionText()
     if not qrFrame then return "(frame missing)" end
     local x, y, valid = _NormalizeQRPosition(ApplicantScoutDB and ApplicantScoutDB.qrFramePosition)
-    x, y = _ClampQRPosition(x, y, _GetQRFrameSize())
+    x, y = _ClampQRPosition(x, y, _GetQRFrameSize(), entryCreationKeyState.GetQRParentToFrameScale())
     local saved = valid and "saved" or "default"
     return string.format("%s @ (%.0f, %.0f)", saved, x, y)
 end
@@ -1820,9 +1832,9 @@ end
 
 local function _OnQRFrameDragStop(self)
     if not self.apsMoving then return end
-    pcall(self.StopMovingOrSizing, self)
+    local ok = pcall(self.StopMovingOrSizing, self)
     self.apsMoving = false
-    if _SaveQRFramePositionFromFrame() then
+    if ok and _SaveQRFramePositionFromFrame() then
         APSPrint("QR position saved: " .. _CurrentQRPositionText())
     else
         APSPrint("QR position not saved — frame anchor unavailable")

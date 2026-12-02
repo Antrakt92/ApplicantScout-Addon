@@ -3973,6 +3973,14 @@ def test_qr_capture_lifecycle_survives_poll_during_settle_window(pytestconfig):
     assert output.startswith("ok qr-capture-lifecycle mode=applicants shots=")
 
 
+def test_qr_drag_preserves_position_in_its_own_scale(pytestconfig):
+    output = _run_lua_script(
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "qr-position"
+    ).strip()
+
+    assert output.splitlines()[-1] == "ok qr capture position"
+
+
 def test_joined_roster_captures_before_inspect_and_sends_enrichment(pytestconfig):
     output = _run_lua_script(
         pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-join-inspect"
