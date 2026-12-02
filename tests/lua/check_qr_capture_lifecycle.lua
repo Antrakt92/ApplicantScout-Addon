@@ -229,7 +229,7 @@ local combat_api_unavailable = false
 local challenge_active = gameplay_challenge_reload
 local encounter_active = false
 local gameplay_lfg_read_calls = 0
-local chat_lockdown = false
+local chat_lockdown = fixture_mode == "roster-join-inspect" and arg[2] == "lfg-unavailable"
 C_ChatInfo = C_ChatInfo or {}
 C_ChatInfo.InChatMessagingLockdown = function() return chat_lockdown end
 InCombatLockdown = function()
@@ -1337,6 +1337,10 @@ for _ = 1, (overflow_interaction_close
                 "first roster QR waited for an unresolved inspect during roster event churn")
             assert(harness.LastPayloadRosterCount() == 5,
                 "first QR did not carry the group that had already loaded")
+            if chat_lockdown then
+                assert(gameplay_lfg_read_calls == 0,
+                    "the joined group read protected LFG data")
+            end
             env.firstRosterHash = assert(harness.QRTransportState().lastSnapshotHash)
             env.unit_data.party1.specID = 256
             event_frame.scripts.OnEvent(event_frame, "INSPECT_READY", env.unit_data.party1.guid)

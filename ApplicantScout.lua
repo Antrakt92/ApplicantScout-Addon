@@ -6057,11 +6057,11 @@ local function BuildPayload(entry, applicantIDs, terminalClear, lfgUnavailable, 
                 playerRealm
             )
     end
-    -- A joined group can publish a complete member list before inspect resolves.
-    -- Keep the existing settling behavior while hosting or when LFG is unreadable.
+    -- Complete roster identities can travel even when LFG is unreadable.
+    -- A zero specialization can be enriched later without inventing a member.
     rosterIncomplete = rosterIncomplete
         or (not rosterQuietInRaid and rosterQuietHasUnknownSpec
-            and (entry ~= nil or lfgUnavailable))
+            and entry ~= nil)
     entryCreationKeyState.lastPayloadRosterIncomplete = rosterIncomplete
     if rosterIncomplete then
         rosterPayload = ""
@@ -7335,7 +7335,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
        and applicantIDs ~= nil
        and #applicantIDs == 0
        and entryCreationKeyState.lastEmittedApplicantCount == 0
-       and (entry ~= nil or lfgUnavailable or (lastSnapshotHash ~= nil
+       and (entry ~= nil or (lastSnapshotHash ~= nil
             and not entryCreationKeyState.lastEmittedRosterIncomplete))
        and entryCreationKeyState.ShouldDeferRosterChangeForPreflight()
        and rosterInspectPending

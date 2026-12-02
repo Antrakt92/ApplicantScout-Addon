@@ -2617,7 +2617,7 @@ def test_hosted_party_roster_with_unknown_spec_stays_incomplete_until_clear_data
     )
     assert (
         "or (not rosterQuietInRaid and rosterQuietHasUnknownSpec\n"
-        "            and (entry ~= nil or lfgUnavailable))"
+        "            and entry ~= nil)"
     ) in payload_body
 
 
@@ -3981,9 +3981,10 @@ def test_qr_drag_preserves_position_in_its_own_scale(pytestconfig):
     assert output.splitlines()[-1] == "ok qr capture position"
 
 
-def test_joined_roster_captures_before_inspect_and_sends_enrichment(pytestconfig):
+@pytest.mark.parametrize("lfg", ["lfg-available", "lfg-unavailable"])
+def test_joined_roster_captures_before_inspect_and_sends_enrichment(pytestconfig, lfg):
     output = _run_lua_script(
-        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-join-inspect"
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-join-inspect", lfg,
     ).strip()
 
     assert output.splitlines()[-1].startswith(
