@@ -1441,11 +1441,9 @@ entryCreationKeyState.UpdateAutoHiPartyMembers = function(currentGUIDs)
     local previousGUIDs = entryCreationKeyState.autoHiKnownPartyGUIDs or {}
     local pendingNewGUIDs = entryCreationKeyState.autoHiPendingNewPartyGUIDs
     local changed = false
-    local hasNew = false
     for guid in pairs(currentGUIDs) do
         if not previousGUIDs[guid] then
             changed = true
-            hasNew = true
             pendingNewGUIDs[guid] = true
         end
     end
@@ -1462,7 +1460,7 @@ entryCreationKeyState.UpdateAutoHiPartyMembers = function(currentGUIDs)
             entryCreationKeyState.autoHiNewPartyMemberGen + 1
         entryCreationKeyState.autoHiNewPartyGreetingScheduledGeneration = nil
     end
-    return changed, hasNew
+    return changed
 end
 
 entryCreationKeyState.ConfirmAutoHiPendingPartyMembers = function()
