@@ -2166,10 +2166,10 @@ def test_toc_and_readme_document_current_retail_interfaces():
 
     assert match is not None, "ApplicantScout.toc is missing ## Interface"
     interfaces = match.group(1)
-    assert [part.strip() for part in interfaces.split(",")] == ["120105"]
+    assert [part.strip() for part in interfaces.split(",")] == ["120107"]
     assert f"WoW Retail Midnight: Interface `{interfaces}`." in readme
-    assert "Retail 12.1.5" in readme
-    assert "PTR 12.1.5" not in readme
+    assert "Retail 12.1.7" in readme
+    assert "PTR 12.1.7" not in readme
 
 
 def test_toc_orders_optional_key_providers_before_applicantscout():

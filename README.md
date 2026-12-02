@@ -230,8 +230,8 @@ Advanced commands (`/apscout help all`):
 
 ## Compatibility
 
-- WoW Retail Midnight: Interface `120105`.
-- Supports Retail 12.1.5, including The Unbinding of Kith'ix in Companion.
+- WoW Retail Midnight: Interface `120107`.
+- Targets Retail 12.1.7, including The Unbinding of Kith'ix in Companion.
 - Keep both the addon and Windows companion on their latest releases.
 - Classic-era clients are not supported.
 

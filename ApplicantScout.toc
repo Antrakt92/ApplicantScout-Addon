@@ -1,4 +1,4 @@
-## Interface: 120105
+## Interface: 120107
 ## Title: |cff00ff7fApplicantScout|r: LFG Applicant Overlay
 ## Category: Antrakt92
 ## Group: ApplicantScout
