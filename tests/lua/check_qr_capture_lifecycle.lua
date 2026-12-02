@@ -20,6 +20,7 @@ assert(fixture_mode == "applicants"
        or fixture_mode == "roster-only"
        or fixture_mode == "roster-join-inspect"
        or fixture_mode == "roster-change-during-screenshot"
+       or fixture_mode == "reset-during-screenshot"
        or fixture_mode == "screenshot-failure"
        or fixture_mode == "screenshot-always-fail"
        or fixture_mode == "qr-build-park"
@@ -503,7 +504,8 @@ Screenshot = function()
         delayed_screenshot_result = true
         return
     end
-    if fixture_mode == "roster-change-during-screenshot" and screenshot_attempts == 2 then
+    if (fixture_mode == "roster-change-during-screenshot"
+        or fixture_mode == "reset-during-screenshot") and screenshot_attempts == 2 then
         return
     end
     if overflow_interaction_close_awaiting and screenshot_attempts == 1 then
@@ -1375,6 +1377,20 @@ for _ = 1, (overflow_interaction_close
             assert(completed.pendingShotDirty,
                 "physical screenshot completion discarded a newer queued roster")
         end
+    end
+
+    if fixture_mode == "reset-during-screenshot" and screenshot_attempts == 2
+       and not env.resyncRequested and harness.QRTransportState().screenshotAwaitingResult then
+        env.resyncRequested = true
+        assert(harness.QRTransportState().deliverySnapshotSendCount == 1,
+            "fixture did not hold the final redundant screenshot")
+        SlashCmdList.APSCOUT("reset")
+        assert(harness.QRTransportState().screenshotAwaitingResult,
+            "resync orphaned an active physical capture")
+        screenshot_times[#screenshot_times + 1] = now
+        harness.FireEvent("SCREENSHOT_SUCCEEDED")
+        assert(harness.QRTransportState().lastSnapshotHash == nil,
+            "late screenshot result restored the dedup state cleared by resync")
     end
 
     if fixture_mode == "cvar-terminal-fail" and not env.cvarTerminalStarted
@@ -3398,6 +3414,10 @@ elseif fixture_mode == "roster-change-during-screenshot" then
     assert(#screenshot_times == 4 and env.rosterCaptureHash
            and harness.QRTransportState().lastSnapshotHash ~= env.rosterCaptureHash,
         "the changed roster did not complete its two captures")
+elseif fixture_mode == "reset-during-screenshot" then
+    local state = harness.QRTransportState()
+    assert(env.resyncRequested and #screenshot_times == 4 and state.deliverySnapshotSendCount == 2,
+        "resync did not complete a fresh pair of captures after the old result drained")
 elseif roster_only then
     assert(#screenshot_times == 2, string.format(
         "changed roster-only snapshot got %d captures instead of exactly two",

@@ -4009,6 +4009,16 @@ def test_screenshot_completion_preserves_newer_queued_roster(pytestconfig):
     )
 
 
+def test_reset_replaces_active_snapshot_after_its_physical_result_drains(pytestconfig):
+    output = _run_lua_script(
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "reset-during-screenshot",
+    ).strip()
+
+    assert output.splitlines()[-1] == (
+        "ok qr-capture-lifecycle mode=reset-during-screenshot shots=4 attempts=4"
+    )
+
+
 @pytest.mark.parametrize(
     ("phase", "shots"),
     [

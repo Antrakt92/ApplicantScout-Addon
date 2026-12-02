@@ -9904,6 +9904,22 @@ SlashCmdList.APSCOUT = function(msg)
         -- and in-flight inspect batch state, but preserves known spec cache so
         -- support recovery does not create unnecessary inspect churn.
         lastSnapshotHash = nil
+        if isSessionActive then
+            entryCreationKeyState.lastDeliverySnapshotHash = nil
+            entryCreationKeyState.lastDeliverySnapshotSendCount = 0
+            entryCreationKeyState.ClearQROverflowTransport("manual-reset")
+            -- An old result must still drain, but cannot restore dedup state
+            -- before the replacement snapshot is built.
+            if entryCreationKeyState.screenshotAwaitingResult then
+                entryCreationKeyState.screenshotAwaitingSuperseded = true
+            elseif entryCreationKeyState.qrPaintInProgress
+                or entryCreationKeyState.qrCaptureInProgress then
+                entryCreationKeyState.qrPaintJobGen =
+                    (entryCreationKeyState.qrPaintJobGen or 0) + 1
+                entryCreationKeyState.ClearQRTransportJob()
+                _ReleaseForceVisibleShotLease(qrForceVisibleShotGen)
+            end
+        end
         entryCreationKeyState.applicantMemberInfoCache = nil
         pendingShotDirty = false
         entryCreationKeyState.ClearScreenshotFailureState()
