@@ -3693,6 +3693,7 @@ entryCreationKeyState.ReconcileEntryCreationKeyCache = function(listingContext)
 end
 
 local function _RememberEntryCreationKeystoneLevel(panel, reason)
+    if not (ApplicantScoutDB and ApplicantScoutDB.enabled) then return false end
     -- List Group / Enter is the only safe same-activity epoch signal after the
     -- taint-prone LFG_LIST_ACTIVE_ENTRY_UPDATE handler was removed. Keep the
     -- epoch signal primitive; the clean ticker validates the live entry.
@@ -8566,6 +8567,8 @@ local function _RunDisabledCleanup()
     end
 
     ApplicantScoutDB.enabled = false
+    entryCreationKeyState.pendingEntryCreationKeyLevelCache = nil
+    entryCreationKeyState.activeListingMaybeChanged = false
     entryCreationKeyState.ClearAutoHiRuntimeState()
     entryCreationKeyState.AdvanceGroupTransportGeneration()
     entryCreationKeyState.ClearLeaderKeystone()

@@ -29,10 +29,19 @@ Enum = {
     },
 }
 
+local clickHooks = {}
+local nameHooks = {}
 local panel = {
     selectedActivity = 42,
     generalPlaystyle = nil,
     PlayStyleDropdown = { GenerateMenu = function() end },
+    ListGroupButton = {
+        HookScript = function(_, event, handler) clickHooks[event] = handler end,
+    },
+    Name = {
+        GetText = function() return "+12" end,
+        HookScript = function(_, event, handler) nameHooks[event] = handler end,
+    },
 }
 LFGListFrame = { EntryCreation = panel }
 LFGListEntryCreation_IsEditMode = function() return false end
@@ -48,7 +57,9 @@ end
 LFGListEntryCreation_Show = function(target)
     LFGListEntryCreation_OnPlayStyleSelectedInternal(target, 101)
 end
+local activityReads = 0
 C_LFGList.GetActivityInfoTable = function()
+    activityReads = activityReads + 1
     return { isMythicPlusActivity = true }
 end
 
@@ -79,5 +90,31 @@ LFGListEntryCreation_Show(panel)
 drain()
 assert(panel.generalPlaystyle == 101,
     "deferred default overwrote Blizzard's non-empty playstyle")
+
+local function fireSubmitHooks()
+    clickHooks.OnClick(panel.ListGroupButton)
+    nameHooks.OnEnterPressed(panel.Name)
+end
+
+local readsBefore = activityReads
+fireSubmitHooks()
+assert(activityReads == readsBefore + 2, "enabled listing hooks did not capture form activity")
+print = function() end
+SlashCmdList.APSCOUT("off")
+readsBefore = activityReads
+fireSubmitHooks()
+assert(activityReads == readsBefore, "disabled listing hooks still read the form activity")
+SlashCmdList.APSCOUT("on")
+C_LFGList.HasActiveEntryInfo = function() return true end
+C_LFGList.GetActiveEntryInfo = function() return { activityIDs = { 42 } } end
+assert(harness.CheckSessionTransition(true), "fixture could not observe the active listing")
+assert(harness.GetListingKeystoneLevel(42, 0, "", "", nil) == 0,
+    "re-enable promoted an unconfirmed form capture from before disable")
+
+fireSubmitHooks()
+assert(activityReads == readsBefore + 2, "re-enabled listing hooks did not resume form capture")
+harness.CheckSessionTransition(true)
+assert(harness.GetListingKeystoneLevel(42, 0, "", "", nil) == 12,
+    "fresh form capture did not enrich the matching listing after re-enable")
 
 io.write("default-playstyle-deferred-touch-ok\n")
