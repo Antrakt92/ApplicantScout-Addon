@@ -31,6 +31,7 @@ Enum = {
 
 local clickHooks = {}
 local nameHooks = {}
+local nameText = "+12"
 local panel = {
     selectedActivity = 42,
     generalPlaystyle = nil,
@@ -39,7 +40,8 @@ local panel = {
         HookScript = function(_, event, handler) clickHooks[event] = handler end,
     },
     Name = {
-        GetText = function() return "+12" end,
+        GetText = function() return nameText end,
+        ClearFocus = function(self) self.focused = false end,
         HookScript = function(_, event, handler) nameHooks[event] = handler end,
     },
 }
@@ -91,19 +93,18 @@ drain()
 assert(panel.generalPlaystyle == 101,
     "deferred default overwrote Blizzard's non-empty playstyle")
 
-local function fireSubmitHooks()
+local function clickListGroup()
     clickHooks.OnClick(panel.ListGroupButton)
-    nameHooks.OnEnterPressed(panel.Name)
 end
 
 local readsBefore = activityReads
-fireSubmitHooks()
-assert(activityReads == readsBefore + 2, "enabled listing hooks did not capture form activity")
+clickListGroup()
+assert(activityReads == readsBefore + 1, "enabled listing hook did not capture form activity")
 print = function() end
 SlashCmdList.APSCOUT("off")
 readsBefore = activityReads
-fireSubmitHooks()
-assert(activityReads == readsBefore, "disabled listing hooks still read the form activity")
+clickListGroup()
+assert(activityReads == readsBefore, "disabled listing hook still read the form activity")
 SlashCmdList.APSCOUT("on")
 C_LFGList.HasActiveEntryInfo = function() return true end
 C_LFGList.GetActiveEntryInfo = function() return { activityIDs = { 42 } } end
@@ -111,10 +112,30 @@ assert(harness.CheckSessionTransition(true), "fixture could not observe the acti
 assert(harness.GetListingKeystoneLevel(42, 0, "", "", nil) == 0,
     "re-enable promoted an unconfirmed form capture from before disable")
 
-fireSubmitHooks()
-assert(activityReads == readsBefore + 2, "re-enabled listing hooks did not resume form capture")
+clickListGroup()
+assert(activityReads == readsBefore + 1, "re-enabled listing hook did not resume form capture")
 harness.CheckSessionTransition(true)
 assert(harness.GetListingKeystoneLevel(42, 0, "", "", nil) == 12,
     "fresh form capture did not enrich the matching listing after re-enable")
+
+local originalEpoch = harness.QRTransportState().activeListingGeneration
+readsBefore = activityReads
+nameText = "+14"
+panel.Name.focused = true
+-- The native Name OnEnterPressed only clears focus. No listing update occurs.
+panel.Name:ClearFocus()
+if nameHooks.OnEnterPressed then nameHooks.OnEnterPressed(panel.Name) end
+assert(not panel.Name.focused, "enter did not clear the listing name focus")
+harness.CheckSessionTransition(true)
+assert(harness.GetListingKeystoneLevel(42, 0, "", "", nil) == 12
+       and harness.QRTransportState().activeListingGeneration == originalEpoch,
+    "pressing Enter replaced the active listing with an unsubmitted draft")
+assert(activityReads == readsBefore, "enter-only focus change queried listing activity")
+
+clickListGroup()
+harness.CheckSessionTransition(true)
+assert(harness.GetListingKeystoneLevel(42, 0, "", "", nil) == 14
+       and harness.QRTransportState().activeListingGeneration == originalEpoch + 1,
+    "List Group did not publish the matching edited key")
 
 io.write("default-playstyle-deferred-touch-ok\n")

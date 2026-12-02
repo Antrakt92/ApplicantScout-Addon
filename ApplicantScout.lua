@@ -3692,11 +3692,10 @@ entryCreationKeyState.ReconcileEntryCreationKeyCache = function(listingContext)
     return false
 end
 
-local function _RememberEntryCreationKeystoneLevel(panel, reason)
+local function _RememberEntryCreationKeystoneLevel(panel)
     if not (ApplicantScoutDB and ApplicantScoutDB.enabled) then return false end
-    -- List Group / Enter is the only safe same-activity epoch signal after the
-    -- taint-prone LFG_LIST_ACTIVE_ENTRY_UPDATE handler was removed. Keep the
-    -- epoch signal primitive; the clean ticker validates the live entry.
+    -- List Group is our same-activity submit signal. The clean ticker
+    -- validates the live entry before using the captured key level.
     entryCreationKeyState.activeListingMaybeChanged = true
     if not panel then return false end
 
@@ -3737,9 +3736,7 @@ local function _RememberEntryCreationKeystoneLevel(panel, reason)
         at = GetTime and GetTime() or 0,
     }
     if ApplicantScoutDB and ApplicantScoutDB.debug then
-        print("|cff999999[APS-debug]|r LFG posted key cached: +"
-              .. tostring(keyLevel)
-              .. (reason and (" (" .. reason .. ")") or ""))
+        print("|cff999999[APS-debug]|r LFG submitted key captured: +" .. tostring(keyLevel))
     end
     return true
 end
@@ -3751,14 +3748,7 @@ local function _HookEntryCreationKeyCapture(panel)
     local button = panel.ListGroupButton
     if button and type(button.HookScript) == "function" then
         button:HookScript("OnClick", function()
-            _RememberEntryCreationKeystoneLevel(panel, "button")
-        end)
-    end
-
-    local nameBox = panel.Name
-    if nameBox and type(nameBox.HookScript) == "function" then
-        nameBox:HookScript("OnEnterPressed", function()
-            _RememberEntryCreationKeystoneLevel(panel, "enter")
+            _RememberEntryCreationKeystoneLevel(panel)
         end)
     end
 end

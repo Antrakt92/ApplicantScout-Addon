@@ -1136,7 +1136,7 @@ def test_same_activity_entry_update_requires_fresh_pending_key_cache():
     helper_body = _slice_between(
         source,
         "entryCreationKeyState.ReconcileEntryCreationKeyCache = function(listingContext)",
-        "local function _RememberEntryCreationKeystoneLevel(panel, reason)",
+        "local function _RememberEntryCreationKeystoneLevel(panel)",
     )
 
     maybe_idx = helper_body.index("local listingChanged = entryCreationKeyState.activeListingMaybeChanged")
@@ -1154,7 +1154,7 @@ def test_listing_submit_marks_same_activity_listing_as_a_new_epoch():
     source = _lua_source()
     remember_body = _slice_between(
         source,
-        "local function _RememberEntryCreationKeystoneLevel(panel, reason)",
+        "local function _RememberEntryCreationKeystoneLevel(panel)",
         "local function _HookEntryCreationKeyCapture(panel)",
     )
 
@@ -5465,7 +5465,7 @@ def test_listing_key_level_uses_active_creation_form_cache():
         FIXTURE_HARNESS_BOUNDARY_ANCHOR,
     )
     creation_body = source[
-        source.index("local function _RememberEntryCreationKeystoneLevel(panel, reason)") :
+        source.index("local function _RememberEntryCreationKeystoneLevel(panel)") :
     ]
     helper_body = _slice_between(
         source,
@@ -5489,7 +5489,7 @@ def test_entry_creation_cache_clears_when_posted_key_cannot_be_read():
     source = _lua_source()
     creation_body = _slice_between(
         source,
-        "local function _RememberEntryCreationKeystoneLevel(panel, reason)",
+        "local function _RememberEntryCreationKeystoneLevel(panel)",
         "local function _HookEntryCreationKeyCapture(panel)",
     )
 
