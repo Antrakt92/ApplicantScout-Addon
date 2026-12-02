@@ -799,7 +799,7 @@ def test_qr_capture_is_guarded_by_completed_paint_generation():
         schedule_idx,
     )
     shot_time_idx = screenshot_body.index("lastShotTime = GetTime()", guard_idx)
-    screenshot_idx = screenshot_body.index("Screenshot()", guard_idx)
+    screenshot_idx = screenshot_body.index("local screenshotOK = pcall(Screenshot)", guard_idx)
 
     assert completed_gen_idx < schedule_idx < guard_idx < shot_time_idx < screenshot_idx
     assert "lastShotTime = now" not in screenshot_body
@@ -833,7 +833,7 @@ def test_qr_paint_completion_preserves_dirty_snapshot_during_paint():
     assert dirty_idx < clear_idx < pending_false_idx < dirty_branch_idx < dirty_pending_idx
 
 
-def test_dirty_event_during_qr_settle_lease_preserves_pending_and_roster_preflight():
+def test_screenshot_result_rechecks_dirty_generation_before_retiring_pending_work():
     source = _lua_source()
     state_body = _slice_between(
         source,
@@ -869,10 +869,11 @@ def test_dirty_event_during_qr_settle_lease_preserves_pending_and_roster_preflig
         "C_Timer.After(forceVisibleShotDelay, function()",
         payload_gen_idx,
     )
-    dirty_since_idx = screenshot_body.index(
-        "local dirtySincePayload =",
+    finish_idx = screenshot_body.index(
+        "local function FinishScreenshotAttempt(",
         schedule_idx,
     )
+    dirty_since_idx = screenshot_body.index("local dirtySincePayload =", finish_idx)
     gen_compare_idx = screenshot_body.index(
         "(entryCreationKeyState.transportDirtyGeneration or 0) ~= payloadDirtyGeneration",
         dirty_since_idx,
@@ -881,19 +882,15 @@ def test_dirty_event_during_qr_settle_lease_preserves_pending_and_roster_preflig
         "local screenshotOK = pcall(Screenshot)",
         gen_compare_idx,
     )
-    finish_idx = screenshot_body.index(
-        "local function FinishScreenshotAttempt(",
-        gen_compare_idx,
-    )
-    clear_guard_idx = screenshot_body.index("if not dirtySincePayload then", finish_idx)
+    clear_guard_idx = screenshot_body.index("if not dirtySincePayload then", gen_compare_idx)
     clear_idx = screenshot_body.index(
         "entryCreationKeyState.ClearRosterCompositionChanged()",
         clear_guard_idx,
     )
     pending_guard_idx = screenshot_body.index("elseif dirtySincePayload then", clear_idx)
     pending_idx = screenshot_body.index("pendingShotDirty = true", pending_guard_idx)
-    assert payload_idx < payload_gen_idx < schedule_idx < dirty_since_idx
-    assert dirty_since_idx < gen_compare_idx < finish_idx < clear_guard_idx < clear_idx
+    assert payload_idx < payload_gen_idx < schedule_idx < finish_idx < dirty_since_idx
+    assert dirty_since_idx < gen_compare_idx < clear_guard_idx < clear_idx
     assert clear_idx < pending_guard_idx < pending_idx < screenshot_idx
 
 
@@ -3737,6 +3734,16 @@ def test_timed_out_external_screenshot_retains_result_ownership(pytestconfig):
     assert "ok qr-capture-lifecycle mode=external-screenshot-timeout" in output
 
 
+def test_external_screenshot_during_settle_does_not_change_screenshot_settings(pytestconfig):
+    output = _run_lua_script(
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "external-screenshot-during-settle",
+    ).strip()
+
+    assert output.splitlines()[-1] == (
+        "ok qr-capture-lifecycle mode=external-screenshot-during-settle shots=2 attempts=2"
+    )
+
+
 def test_external_screenshot_during_waiter_forces_clean_retry(pytestconfig):
     output = _run_lua_script(
         pytestconfig,
@@ -3989,6 +3996,16 @@ def test_joined_roster_captures_before_inspect_and_sends_enrichment(pytestconfig
 
     assert output.splitlines()[-1].startswith(
         "ok qr-capture-lifecycle mode=roster-join-inspect shots="
+    )
+
+
+def test_screenshot_completion_preserves_newer_queued_roster(pytestconfig):
+    output = _run_lua_script(
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-change-during-screenshot",
+    ).strip()
+
+    assert output.splitlines()[-1] == (
+        "ok qr-capture-lifecycle mode=roster-change-during-screenshot shots=4 attempts=4"
     )
 
 

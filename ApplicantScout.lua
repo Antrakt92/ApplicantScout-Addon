@@ -7594,10 +7594,19 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                 _ReleaseForceVisibleShotLease(forceVisibleShotGen)
                 return
             end
-            local dirtySincePayload =
-                dirtySincePaintStarted
-                or (entryCreationKeyState.transportDirtyGeneration or 0) ~= payloadDirtyGeneration
-            lastShotTime = GetTime()
+            local function DeferForExternalScreenshot()
+                if not entryCreationKeyState.IsExternalScreenshotBusy() then return false end
+                entryCreationKeyState.screenshotLastResult =
+                    "deferred: external screenshot"
+                entryCreationKeyState.ClearQRTransportJob(jobGen)
+                _ReleaseForceVisibleShotLease(forceVisibleShotGen)
+                queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
+                return true
+            end
+            -- A manual screenshot can begin while the painted QR settles.
+            -- Leave its global screenshot settings untouched while it owns capture.
+            if DeferForExternalScreenshot() then return end
+
             local screenshotCVarLeaseGeneration, screenshotCVarsOK = AcquireScreenshotCVarLease()
             -- Schedule release before Screenshot() so even an unexpected API
             -- error cannot leave the user's global screenshot settings leased.
@@ -7647,6 +7656,11 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
             end
             entryCreationKeyState.screenshotLastResult = failureReason
                 or (screenshotSucceeded and "succeeded" or "failed")
+            -- A physical result can arrive after another scan queued newer data.
+            -- Only the payload generation current at completion can clear it.
+            local dirtySincePayload =
+                dirtySincePaintStarted
+                or (entryCreationKeyState.transportDirtyGeneration or 0) ~= payloadDirtyGeneration
             if not screenshotSucceeded then
                 -- Do not commit dedup/delivery state for a capture that never
                 -- completed. The pending drain retries the same payload after
@@ -7775,22 +7789,19 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
             end
 
             if not screenshotCVarsOK then
+                lastShotTime = GetTime()
                 entryCreationKeyState.RecordTerminalClearPreCaptureFailureForCurrentJob()
                 FinishScreenshotAttempt(false, "screenshot CVar setup failed")
                 return
             end
 
+            -- A synchronous CVar callback can also start a capture.
+            if DeferForExternalScreenshot() then return end
+            lastShotTime = GetTime()
+
             -- Screenshot() has no delivery return value. Arm the result
             -- handler before invoking it because current Retail may dispatch a
             -- synchronous SCREENSHOT_* event from inside this call.
-            if entryCreationKeyState.IsExternalScreenshotBusy() then
-                entryCreationKeyState.screenshotLastResult =
-                    "deferred: external screenshot"
-                entryCreationKeyState.ClearQRTransportJob(jobGen)
-                _ReleaseForceVisibleShotLease(forceVisibleShotGen)
-                queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
-                return
-            end
             entryCreationKeyState.qrTransportJobInteractionActiveAtCapture =
                 not force and _qrSuppressedByInteraction == true
             entryCreationKeyState.qrTransportJobOverflowGeneration =

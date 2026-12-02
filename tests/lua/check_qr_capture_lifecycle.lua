@@ -19,6 +19,7 @@ assert(fixture_mode == "applicants"
        or fixture_mode == "qr-position"
        or fixture_mode == "roster-only"
        or fixture_mode == "roster-join-inspect"
+       or fixture_mode == "roster-change-during-screenshot"
        or fixture_mode == "screenshot-failure"
        or fixture_mode == "screenshot-always-fail"
        or fixture_mode == "qr-build-park"
@@ -70,6 +71,7 @@ assert(fixture_mode == "applicants"
        or fixture_mode == "activity-info-transient"
        or fixture_mode == "diagnostic-api-errors"
        or fixture_mode == "external-screenshot-overlap"
+       or fixture_mode == "external-screenshot-during-settle"
        or fixture_mode == "external-screenshot-timeout"
        or fixture_mode == "external-screenshot-during-waiter"
        or fixture_mode == "gameplay-combat"
@@ -108,6 +110,7 @@ if fixture_mode == "disable-idle-force" then
 end
 local roster_only = fixture_mode == "roster-only"
     or fixture_mode == "roster-join-inspect"
+    or fixture_mode == "roster-change-during-screenshot"
 local transient_screenshot_failure = fixture_mode == "screenshot-failure"
 local persistent_screenshot_failure = fixture_mode == "screenshot-always-fail"
 local screenshot_event_failure = fixture_mode == "screenshot-event-failure"
@@ -410,6 +413,9 @@ GetCVar = function(name)
     return cvars[name]
 end
 SetCVar = function(name, value)
+    if env.externalSettleState == "started" then
+        env.externalSettleCVarWrites = (env.externalSettleCVarWrites or 0) + 1
+    end
     if ((env.cvarIgnoredWriteField and name == env.cvarIgnoredWriteField
             and value == (name == "screenshotFormat" and "jpg" or "8"))
         or (not env.cvarIgnoredWriteField and name == "screenshotFormat" and value == "jpg"))
@@ -495,6 +501,9 @@ Screenshot = function()
     end
     if interaction_close_awaiting and screenshot_attempts == 2 then
         delayed_screenshot_result = true
+        return
+    end
+    if fixture_mode == "roster-change-during-screenshot" and screenshot_attempts == 2 then
         return
     end
     if overflow_interaction_close_awaiting and screenshot_attempts == 1 then
@@ -1347,6 +1356,27 @@ for _ = 1, (overflow_interaction_close
         end
     end
 
+    if fixture_mode == "roster-change-during-screenshot" and screenshot_attempts == 2 then
+        local transport = harness.QRTransportState()
+        if transport.screenshotAwaitingResult and not env.rosterCaptureHash then
+            assert(transport.deliverySnapshotSendCount == 1,
+                "fixture did not hold the final redundant screenshot")
+            env.rosterCaptureHash = assert(transport.lastSnapshotHash)
+            env.unit_data.party1.name = "NewRosterMember"
+            harness.FireEvent("GROUP_ROSTER_UPDATE")
+        elseif transport.screenshotAwaitingResult and not transport.scanDirty then
+            assert(transport.pendingShotDirty,
+                "scan did not queue the changed roster behind the physical screenshot")
+            screenshot_times[#screenshot_times + 1] = now
+            harness.FireEvent("SCREENSHOT_SUCCEEDED")
+            local completed = harness.QRTransportState()
+            assert(completed.lastSnapshotHash == env.rosterCaptureHash,
+                "old screenshot acknowledged the newer roster")
+            assert(completed.pendingShotDirty,
+                "physical screenshot completion discarded a newer queued roster")
+        end
+    end
+
     if fixture_mode == "cvar-terminal-fail" and not env.cvarTerminalStarted
        and #screenshot_times == 2 and cvars.screenshotQuality == "3" then
         env.cvarTerminalStarted = true
@@ -1430,6 +1460,29 @@ for _ = 1, (overflow_interaction_close
             assert(not state.screenshotExternalInProgress
                    and not state.screenshotAwaitingResult,
                 "external screenshot terminal event was attributed to ApplicantScout")
+        end
+    end
+
+    if fixture_mode == "external-screenshot-during-settle"
+       and env.externalSettleState ~= "released" then
+        local state = harness.QRTransportState()
+        if not env.externalSettleState
+           and state.captureInProgress
+           and not state.screenshotAwaitingResult then
+            env.externalSettleState = "started"
+            harness.FireEvent("SCREENSHOT_STARTED")
+        elseif env.externalSettleState == "started"
+           and state.screenshotLastResult == "deferred: external screenshot" then
+            assert(screenshot_attempts == 0 and state.screenshotExternalInProgress
+                   and not state.captureInProgress and not state.forceVisible,
+                "deferred capture kept its transport or visibility lease")
+            assert(env.externalSettleCVarWrites == nil,
+                "deferred capture changed screenshot settings while another screenshot was active")
+            env.externalSettleState = "released"
+            harness.FireEvent("SCREENSHOT_SUCCEEDED")
+            harness.MaybeTriggerScreenshot(false)
+            assert(harness.QRTransportState().paintInProgress,
+                "deferred capture incorrectly charged the screenshot throttle")
         end
     end
 
@@ -3341,6 +3394,10 @@ elseif fixture_mode == "roster-join-inspect" then
     assert(#screenshot_times >= 2
         and harness.QRTransportState().lastSnapshotHash ~= env.firstRosterHash,
         "the resolved specialization did not trigger a follow-up snapshot")
+elseif fixture_mode == "roster-change-during-screenshot" then
+    assert(#screenshot_times == 4 and env.rosterCaptureHash
+           and harness.QRTransportState().lastSnapshotHash ~= env.rosterCaptureHash,
+        "the changed roster did not complete its two captures")
 elseif roster_only then
     assert(#screenshot_times == 2, string.format(
         "changed roster-only snapshot got %d captures instead of exactly two",
@@ -3378,6 +3435,10 @@ local final_state = harness.QRTransportState()
 if external_screenshot_mode then
     assert(external_screenshot_released,
         "external screenshot serialization boundary was not exercised")
+end
+if fixture_mode == "external-screenshot-during-settle" then
+    assert(env.externalSettleState == "released" and screenshot_attempts == 2,
+        "deferred capture did not resume and finish its bounded sends")
 end
 assert(screenshot_event_timeout or not final_state.screenshotAwaitingResult,
     "QR capture left a stale SCREENSHOT_* result waiter")
