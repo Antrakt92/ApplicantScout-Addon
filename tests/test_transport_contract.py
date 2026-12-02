@@ -4417,6 +4417,16 @@ def test_unknown_lfg_keeps_confirmed_roster_transport_available(pytestconfig, mo
     )
 
 
+def test_unknown_idle_lfg_skips_direct_and_deferred_manual_capture(pytestconfig):
+    output = _run_lua_script(
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "idle-shotnow-lfg-unknown",
+    ).strip()
+    assert output.count("Group Finder listing is unavailable") == 2
+    assert output.splitlines()[-1] == (
+        "ok qr-capture-lifecycle mode=idle-shotnow-lfg-unknown shots=1 attempts=1"
+    )
+
+
 def test_screenshot_failed_event_does_not_commit_delivery(pytestconfig):
     output = _run_lua_script(
         pytestconfig,

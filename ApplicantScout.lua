@@ -558,8 +558,7 @@ entryCreationKeyState.DispatchPendingForcedScreenshot = function()
     end
     local currentLFGReadsAllowed = pendingLFGReadsAllowed
         and not IsChatMessagingLockdown()
-    MaybeTriggerScreenshot(true, nil, nil, currentLFGReadsAllowed)
-    return true
+    return MaybeTriggerScreenshot(true, nil, nil, currentLFGReadsAllowed) ~= false
 end
 
 entryCreationKeyState.CleanUnitAPIBoolean = function(api, ...)
@@ -7264,7 +7263,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
 
     local entry = nil
     local listingStateKnown = entryStateKnownHint == true
-    if isSessionActive then
+    if isSessionActive or (force and not terminalClear) then
         -- Reuse caller's pre-fetched entry when available (scan-tick path);
         -- fall back to direct fetch for force-shot paths (EndSession, slash).
         entry = SafeTable(entryHint)
@@ -7274,10 +7273,15 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         if not listingStateKnown
            and entryStateKnownHint == nil
            and lfgReadsAllowed then
+            local wasSessionActive = isSessionActive
             entry, listingStateKnown = CheckSessionTransition(lfgReadsAllowed)
-            if not isSessionActive and not terminalClear then
+            if wasSessionActive and not isSessionActive and not terminalClear then
                 return
             end
+        end
+        if not isSessionActive and (not lfgReadsAllowed or not listingStateKnown) then
+            APSPrint("forced snapshot skipped — Group Finder listing is unavailable")
+            return false, "lfg-unavailable"
         end
         if lfgReadsAllowed and not listingStateKnown then
             local overflow = entryCreationKeyState.qrOverflowState
@@ -8730,9 +8734,10 @@ entryCreationKeyState.RequestForcedSnapshot = function()
         return true, "deferred"
     end
     local entry, listingStateKnown = CheckSessionTransition(lfgReadsAllowed)
-    MaybeTriggerScreenshot(
+    local requested, reason = MaybeTriggerScreenshot(
         true, entry, nil, lfgReadsAllowed, listingStateKnown
     )
+    if requested == false then return false, reason end
     APSPrint("forced snapshot requested — check Screenshots/ folder")
     return true, "requested"
 end

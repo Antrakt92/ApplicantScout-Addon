@@ -63,6 +63,7 @@ assert(fixture_mode == "applicants"
        or fixture_mode == "lfg-read-transient"
        or fixture_mode == "lfg-roster-fallback"
        or fixture_mode == "lfg-roster-overflow"
+       or fixture_mode == "idle-shotnow-lfg-unknown"
        or fixture_mode == "lfg-read-partial-identity"
        or fixture_mode == "lfg-read-recreate-race"
        or fixture_mode == "activity-info-transient"
@@ -208,6 +209,7 @@ gameplay_group_member_count_calls = 0
 GetNumGroupMembers = function()
     gameplay_group_member_count_calls = gameplay_group_member_count_calls + 1
     if env.lfgRosterOverflow then return 40 end
+    if fixture_mode == "idle-shotnow-lfg-unknown" then return 0 end
     if roster_only then return 5 end
     if lfg_read_transient or lfg_read_partial_identity then return 0 end
     return 2
@@ -249,6 +251,10 @@ if wide_applicants then
 end
 C_LFGList.HasActiveEntryInfo = function()
     gameplay_lfg_read_calls = gameplay_lfg_read_calls + 1
+    if fixture_mode == "idle-shotnow-lfg-unknown" then
+        if not env.idleLFGKnown then error("injected unreadable idle listing") end
+        return false
+    end
     if env.lfgRosterOverflow then error("injected unreadable listing probe") end
     return fixture_mode ~= "roster-join-inspect"
 end
@@ -1238,6 +1244,28 @@ for _ = 1, (overflow_interaction_close
             "unavailable listing overwrote authoritative applicant count")
         env.lfgRosterPhase = "recovered"
         applicant_ids = {}
+    end
+
+    if fixture_mode == "idle-shotnow-lfg-unknown" then
+        if now >= 1001 and not env.idleForceStep then
+            env.idleForceStep = "direct"
+            SlashCmdList.APSCOUT("shotnow")
+        elseif now >= 1002 and env.idleForceStep == "direct" then
+            assert(screenshot_attempts == 0 and not harness.QRTransportState().screenshotPendingForce,
+                "unreadable idle listing allowed a false authoritative screenshot")
+            env.idleForceStep = "deferred"
+            event_frame.scripts.OnEvent(event_frame, "SCREENSHOT_STARTED")
+            SlashCmdList.APSCOUT("shotnow")
+            assert(harness.QRTransportState().screenshotPendingForce,
+                "manual request did not queue behind an external capture")
+            event_frame.scripts.OnEvent(event_frame, "SCREENSHOT_SUCCEEDED")
+        elseif now >= 1003 and env.idleForceStep == "deferred" then
+            assert(screenshot_attempts == 0 and not harness.QRTransportState().screenshotPendingForce,
+                "queued force bypassed unreadable idle listing or kept retrying it")
+            env.idleForceStep = "known"
+            env.idleLFGKnown = true
+            SlashCmdList.APSCOUT("shotnow")
+        end
     end
 
     if fixture_mode == "roster-join-inspect" then
@@ -3239,6 +3267,12 @@ elseif env.lfgRosterOverflow then
         assert(wire:byte(8) == 0x02 and wire:byte(10) == 0,
             "roster-only multipart transfer emitted a listing or hid its unavailable flag")
     end
+elseif fixture_mode == "idle-shotnow-lfg-unknown" then
+    local state = harness.QRTransportState()
+    assert(#screenshot_times == 1 and screenshot_attempts == 1 and env.idleForceStep == "known"
+           and not state.sessionActive and not state.screenshotPendingForce
+           and state.terminalClearDispatchCount == 0,
+        "manual capture with confirmed idle listing was not preserved")
 elseif fixture_mode == "roster-join-inspect" then
     assert(#screenshot_times >= 2
         and harness.QRTransportState().lastSnapshotHash ~= env.firstRosterHash,
