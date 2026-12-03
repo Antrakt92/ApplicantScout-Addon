@@ -393,7 +393,6 @@ local entryCreationKeyState = {
     AUTO_HI_PARTY_SAMPLE_RETRY_DELAY_S = 0.5,
     AUTO_HI_PARTY_SAMPLE_MAX_RETRIES = 5,
     autoHiLastSendStatus = "never",
-    autoHiEditBoxSyncing = false,
     autoHiGroupStateKnown = false,
     autoHiWasInGroup = false,
     autoHiWasInSoloGroup = false,
@@ -7614,6 +7613,16 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                 screenshotCVarLeaseGeneration,
                 entryCreationKeyState.SCREENSHOT_CVAR_RESTORE_DELAY_S
             )
+            local function ContinueAfterScreenshotAttempt()
+                if terminalClearSessionGen then
+                    entryCreationKeyState.TakePendingForcedScreenshot()
+                    entryCreationKeyState.ScheduleTerminalClearRetry(
+                        terminalClearSessionGen
+                    )
+                else
+                    entryCreationKeyState.DispatchPendingForcedScreenshot()
+                end
+            end
             local screenshotResolved = false
             local function FinishScreenshotAttempt(
                 screenshotSucceeded,
@@ -7672,14 +7681,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                 end
                 entryCreationKeyState.ClearQRTransportJob(jobGen)
                 _ReleaseForceVisibleShotLease(forceVisibleShotGen)
-                if terminalClearSessionGen then
-                    entryCreationKeyState.TakePendingForcedScreenshot()
-                    entryCreationKeyState.ScheduleTerminalClearRetry(
-                        terminalClearSessionGen
-                    )
-                else
-                    entryCreationKeyState.DispatchPendingForcedScreenshot()
-                end
+                ContinueAfterScreenshotAttempt()
                 if force then
                     APSPrint("WARN: screenshot capture failed during forced capture")
                 elseif not retryBudgetRemaining then
@@ -7772,14 +7774,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                       qrCurrentSize, h, GetTime(), overflowProgress))
             end
             entryCreationKeyState.ClearQRTransportJob(jobGen)
-            if terminalClearSessionGen then
-                entryCreationKeyState.TakePendingForcedScreenshot()
-                entryCreationKeyState.ScheduleTerminalClearRetry(
-                    terminalClearSessionGen
-                )
-            else
-                entryCreationKeyState.DispatchPendingForcedScreenshot()
-            end
+            ContinueAfterScreenshotAttempt()
             if forceVisibleShotGen then
                 C_Timer.After(0.05, function()
                     _ReleaseForceVisibleShotLease(forceVisibleShotGen)
@@ -8698,10 +8693,8 @@ end
 entryCreationKeyState.SyncAutoHiEditBox = function()
     local autoHiEditBox = settingsFrame and settingsFrame.autoHiEditBox
     if not autoHiEditBox then return end
-    entryCreationKeyState.autoHiEditBoxSyncing = true
     autoHiEditBox:SetText(ApplicantScoutDB and ApplicantScoutDB.autoHiMessage or "")
     autoHiEditBox:SetCursorPosition(0)
-    entryCreationKeyState.autoHiEditBoxSyncing = false
 end
 
 entryCreationKeyState.SetAutoHiMessage = function(text, quiet)
