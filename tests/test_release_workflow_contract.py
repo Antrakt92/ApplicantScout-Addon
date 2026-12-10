@@ -358,14 +358,26 @@ def _run_release_check_in(repo: Path, *args: str) -> subprocess.CompletedProcess
     )
 
 
-def _run_release_check(*args: str) -> subprocess.CompletedProcess[str]:
-    return _run_release_check_in(REPO_ROOT, *args)
+def _run_release_check(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    repo = _copy_release_check_fixture(tmp_path, with_git_context=True)
+    return _run_release_check_in(repo, *args)
 
 
 def _copy_release_check_fixture(
     tmp_path: Path, *, with_git_context: bool = False,
 ) -> Path:
     repo = tmp_path / "repo"
+    if with_git_context:
+        # Share objects for ancestry checks, but keep the fixture's HEAD independent.
+        subprocess.run(
+            ["git", "clone", "--quiet", "--shared", "--no-checkout", str(REPO_ROOT), str(repo)],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "update-ref", "--no-deref", "HEAD", CURRENT_CHECKOUT_COMMIT],
+            cwd=repo,
+            check=True,
+        )
     (repo / "scripts").mkdir(parents=True)
     for path in (
         "scripts/check-release-version.ps1",
@@ -377,15 +389,32 @@ def _copy_release_check_fixture(
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
-    if with_git_context:
-        # The checker only reads HEAD and ancestry; reuse objects without creating refs.
-        git_dir = subprocess.check_output(
-            ["git", "rev-parse", "--absolute-git-dir"],
-            cwd=REPO_ROOT,
-            text=True,
-        ).strip()
-        (repo / ".git").write_text(f"gitdir: {git_dir}\n", encoding="utf-8")
     return repo
+
+
+def test_paired_release_fixture_keeps_its_head_when_source_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    source = tmp_path / "source"
+    subprocess.run(
+        ["git", "clone", "--quiet", "--shared", str(REPO_ROOT), str(source)],
+        check=True,
+    )
+    monkeypatch.setitem(globals(), "REPO_ROOT", source)
+    fixture = _copy_release_check_fixture(tmp_path, with_git_context=True)
+    previous_commit = subprocess.check_output(
+        ["git", "rev-parse", f"{CURRENT_CHECKOUT_COMMIT}^"], cwd=source, text=True,
+    ).strip()
+    subprocess.run(
+        ["git", "update-ref", "--no-deref", "HEAD", previous_commit],
+        cwd=source,
+        check=True,
+    )
+
+    fixture_head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=fixture, text=True,
+    ).strip()
+    assert fixture_head == CURRENT_CHECKOUT_COMMIT
 
 
 def _insert_current_changelog_copy(text: str, copy: str) -> str:
@@ -1506,6 +1535,7 @@ def test_release_version_check_accepts_published_paired_companion_assets(
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         addon_tag,
         "-RequirePublishedPairedCompanionAssets",
@@ -1533,6 +1563,7 @@ def test_release_version_check_rejects_mutable_paired_companion_release(
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1558,6 +1589,7 @@ def test_release_version_check_rejects_missing_immutable_state(tmp_path: Path):
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1582,6 +1614,7 @@ def test_release_version_check_rejects_moved_remote_addon_tag(tmp_path: Path):
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1610,6 +1643,7 @@ def test_release_version_check_rejects_mismatched_paired_manifest_identity(
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1638,6 +1672,7 @@ def test_release_version_check_rejects_manifest_asset_digest_mismatch(
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1688,6 +1723,7 @@ def test_release_version_check_rejects_unexpected_paired_companion_release_asset
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1733,6 +1769,7 @@ def test_release_version_check_rejects_missing_paired_companion_checksum(
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1779,6 +1816,7 @@ def test_release_version_check_rejects_missing_paired_companion_manifest(
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1831,6 +1869,7 @@ def test_release_version_check_rejects_draft_paired_companion_release(
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1853,6 +1892,7 @@ def test_release_version_check_reports_paired_companion_gh_failure(tmp_path: Pat
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
@@ -1878,6 +1918,7 @@ def test_release_version_check_rejects_malformed_paired_companion_release_json(
     )
 
     result = _run_release_check(
+        tmp_path,
         "-Tag",
         CURRENT_ADDON_TAG,
         "-RequirePublishedPairedCompanionAssets",
