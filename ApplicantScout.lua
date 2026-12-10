@@ -4950,13 +4950,14 @@ local function _BuildRosterRow(unit, unitIndex, subgroup, isRaid, fallbackRealm)
     local name, nameReason = _UnitFullNameForTransport(unit, fallbackRealm)
     if name == "" then return nil, nameReason end
     local guid = entryCreationKeyState.UnitGUIDForRoster(unit)
+    if guid == "" then return nil, "unknown" end
     -- Follower-dungeon NPCs can occupy real party slots with Creature- (or
     -- similar non-player) GUIDs. Only Player- GUIDs transport as roster
     -- members; empty GUIDs stay unknown (withheld), not skipped. NPC rows
     -- reuse the placeholder reason so they leave the expected count instead
     -- of voiding the roster. The cleansed GUID is a plain string here, so
     -- the prefix match cannot taint the transport.
-    if guid ~= "" and not guid:find("^Player%-") then return nil, "placeholder" end
+    if not guid:find("^Player%-") then return nil, "placeholder" end
     local isSelf = _UnitIsSelfForRoster(unit)
     local specID = _UnitSpecIDForRoster(unit, guid, isSelf)
     local roleToken = _UnitRoleTokenForRoster(unit, specID)
@@ -5663,7 +5664,7 @@ local function BuildRosterPayloadRows(listingActivityIDForRio, listingKeyLevelFo
             return "", 0, "", false, inRaid, true
         end
         seenRosterNames[row.name] = true
-        if row.guid ~= "" then seenRosterGUIDs[row.guid] = true end
+        seenRosterGUIDs[row.guid] = true
         local rioSummary = _GetRaiderIOMPlusSummaryForCleanName(
             _RaiderIOProfileLookupNameFromCleanName(row.name, rosterPlayerRealm),
             listingActivityIDForRio,

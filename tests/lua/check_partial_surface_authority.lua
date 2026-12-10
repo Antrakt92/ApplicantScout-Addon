@@ -169,6 +169,29 @@ assert(flags(duplicate_roster) == 0x04,
 assert(not duplicate_roster:find("Healer-Realm", 1, true),
     "duplicate roster domain leaked member rows")
 UnitGUID = original_unit_guid
+local restricted_guid = {}
+local original_secret_probe = issecretvalue
+issecretvalue = function(value)
+    return value == restricted_guid or original_secret_probe(value)
+end
+for _, unreadable in ipairs({ "nil", "secret", "error" }) do
+    UnitGUID = function(unit)
+        if unit ~= "party2" then return original_unit_guid(unit) end
+        if unreadable == "error" then error("GUID unavailable") end
+        if unreadable == "secret" then return restricted_guid end
+        return nil
+    end
+    local missing_guid = assert(harness.BuildPayload(entry, { 42 }, false))
+    assert(flags(missing_guid) == 0x04 and harness.LastPayloadRosterCount() == 0,
+        unreadable .. " roster GUID was published as authoritative")
+    assert(not missing_guid:find("Healer-Realm", 1, true),
+        unreadable .. " roster GUID allowed member rows into the payload")
+end
+UnitGUID = original_unit_guid
+issecretvalue = original_secret_probe
+local resolved_guid = assert(harness.BuildPayload(entry, { 42 }, false))
+assert(flags(resolved_guid) == 0 and harness.LastPayloadRosterCount() == 5,
+    "authoritative roster did not recover after the GUID became readable")
 UnitFullName = function(unit)
     return original_unit_full_name(unit == "party2" and "party1" or unit)
 end
