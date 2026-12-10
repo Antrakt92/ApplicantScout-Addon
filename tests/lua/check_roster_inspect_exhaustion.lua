@@ -101,4 +101,84 @@ assert(
 )
 assert(inspect_requests == 4, "partial callbacks must share the bounded request budget")
 
+harness.EndSession()
+env.install_raid_roster(6)
+local requested_raid_units = {}
+GetInspectSpecialization = function(unit)
+    if unit == "raid1" then return 0 end
+    return 63
+end
+C_PaperDollInfo.GetInspectItemLevel = function(unit)
+    if unit == "raid1" or unit == "raid2" then return 0 end
+    return 735
+end
+NotifyInspect = function(unit)
+    requested_raid_units[#requested_raid_units + 1] = unit
+end
+env.start_session_quietly(harness)
+
+local function build_raid_snapshot()
+    assert(not harness.EnsureRosterInspectBatchBeforeSnapshot(),
+        "raid snapshot waited for inspect")
+    assert(harness.BuildPayload(nil, {}, false))
+    assert(harness.LastPayloadRosterCount() == 6 and not harness.LastPayloadRosterIncomplete(),
+        "unresolved inspect data blocked a raid roster snapshot")
+end
+
+local raid1_guid = env.unit_data.raid1.guid
+build_raid_snapshot()
+now = now + 5
+build_raid_snapshot()
+assert(harness.RosterInspectFailureState(raid1_guid).failures == 1,
+    "raid timeout did not charge the first GUID")
+assert(requested_raid_units[1] == "raid1" and requested_raid_units[2] == "raid2",
+    "one silent raid member prevented further inspect requests")
+
+now = now + 16
+build_raid_snapshot()
+now = now + 5
+build_raid_snapshot()
+now = now + 11
+build_raid_snapshot()
+assert(requested_raid_units[3] == "raid1" and requested_raid_units[4] == "raid2",
+    "raid members did not receive one retry after cooldown")
+now = now + 30
+build_raid_snapshot()
+assert(#requested_raid_units == 4 and harness.RosterInspectFailureState(raid1_guid).exhausted,
+    "raid polling ignored the per-GUID inspect budget")
+harness.EndSession()
+env.start_session_quietly(harness)
+build_raid_snapshot()
+assert(requested_raid_units[5] == "raid1"
+       and not harness.RosterInspectFailureState(raid1_guid).exhausted,
+    "a new raid session did not rearm inspect for the same GUID")
+
+harness.EndSession()
+env.start_session_quietly(harness)
+now = now + 5
+requested_raid_units = {}
+local raid1_checks = 0
+CanInspect = function(unit)
+    if unit ~= "raid1" then return true end
+    raid1_checks = raid1_checks + 1
+    return raid1_checks > 2
+end
+build_raid_snapshot()
+local transient_failure = harness.RosterInspectFailureState(raid1_guid)
+assert(transient_failure.failures == 0 and not transient_failure.exhausted
+       and requested_raid_units[1] == "raid2",
+    "uninspectable raid member consumed an actual request while the next could proceed")
+harness.FireEvent("GROUP_ROSTER_UPDATE")
+now = now + 5
+build_raid_snapshot()
+assert(#requested_raid_units == 1 and raid1_checks == 1, "an unchanged roster bypassed a cooldown")
+now = now + 11
+build_raid_snapshot()
+assert(raid1_checks == 2 and harness.RosterInspectFailureState(raid1_guid).failures == 0,
+    "two unavailable readiness checks consumed the raid inspect budget")
+now = now + 16
+build_raid_snapshot()
+assert(raid1_checks == 3 and requested_raid_units[#requested_raid_units] == "raid1",
+    "two transient CanInspect failures permanently suppressed the same member")
+
 print("ok roster-inspect-exhaustion requests=" .. inspect_requests)

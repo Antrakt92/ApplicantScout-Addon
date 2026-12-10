@@ -4251,6 +4251,12 @@ entryCreationKeyState.ReleaseOwnedRosterInspect = function()
     return true
 end
 
+entryCreationKeyState.RecordOwnedRosterInspectTimeout = function(now)
+    local guid = rosterInspectPendingGUID
+    entryCreationKeyState.ReleaseOwnedRosterInspect()
+    entryCreationKeyState.MarkRosterInspectAttemptFailed(guid, now)
+end
+
 entryCreationKeyState.ClearRosterInspectDataForGUID = function(guid)
     guid = SafeStr(guid, "")
     if guid == "" then return end
@@ -4335,6 +4341,13 @@ local function _MaybeRequestRosterInspect(unit, guid, isSelf)
        and (now - rosterInspectLastRequestTime) < ROSTER_INSPECT_TIMEOUT_S then
         return false, "pending"
     end
+    if rosterInspectPendingGUID then
+        -- Raid rows request inspection without waiting on the party batch.
+        -- Retire and charge the previous request before replacing its owner.
+        local retryingTimedOutGUID = rosterInspectPendingGUID == guid
+        entryCreationKeyState.RecordOwnedRosterInspectTimeout(now)
+        if retryingTimedOutGUID then return false, "retry-budget" end
+    end
     if (now - rosterInspectLastRequestTime) < ROSTER_INSPECT_THROTTLE_S then
         return false, "throttle"
     end
@@ -4346,6 +4359,14 @@ local function _MaybeRequestRosterInspect(unit, guid, isSelf)
     end
 
     if entryCreationKeyState.CleanUnitAPIBoolean(CanInspect, unit) ~= true then
+        if entryCreationKeyState.CleanUnitAPIBoolean(IsInRaid) == false then
+            entryCreationKeyState.MarkRosterInspectAttemptFailed(guid, now)
+        else
+            -- An out-of-range raid member can become inspectable later. Limit
+            -- readiness polling without charging a request that never began.
+            entryCreationKeyState.rosterInspectRetryAfterByGUID[guid] =
+                now + entryCreationKeyState.ROSTER_INSPECT_RETRY_COOLDOWN_S
+        end
         return false, "uninspectable"
     end
     local ok = pcall(NotifyInspect, unit)
@@ -4354,6 +4375,7 @@ local function _MaybeRequestRosterInspect(unit, guid, isSelf)
         rosterInspectLastRequestTime = now
         return true, "requested"
     end
+    entryCreationKeyState.MarkRosterInspectAttemptFailed(guid, now)
     return false, "notify"
 end
 
@@ -4699,11 +4721,10 @@ entryCreationKeyState.FlushOrContinueRosterInspectBatch = function()
             return entryCreationKeyState.ScheduleRosterInspectBatchRetry(timeoutLeft)
         end
         local timedOutGUID = rosterInspectPendingGUID
-        entryCreationKeyState.ReleaseOwnedRosterInspect()
+        entryCreationKeyState.RecordOwnedRosterInspectTimeout(now)
         entryCreationKeyState.rosterInspectBatchSkippedGUIDs =
             entryCreationKeyState.rosterInspectBatchSkippedGUIDs or {}
         entryCreationKeyState.rosterInspectBatchSkippedGUIDs[timedOutGUID] = true
-        entryCreationKeyState.MarkRosterInspectAttemptFailed(timedOutGUID, now)
     end
 
     local throttleLeft = ROSTER_INSPECT_THROTTLE_S - (now - rosterInspectLastRequestTime)
@@ -4735,13 +4756,14 @@ entryCreationKeyState.FlushOrContinueRosterInspectBatch = function()
         elseif reason == "uninspectable"
             or reason == "notify"
             or reason == "api" then
-            -- These failures never create INSPECT_READY or a timeout-owned
-            -- pending GUID. Charge the same per-session budget here so a
-            -- permanently unavailable unit cannot be retried every poll.
+            -- A missing API is only counted by the batch. Request failures
+            -- with the API available are already charged by the shared path.
             entryCreationKeyState.rosterInspectBatchSkippedGUIDs =
                 entryCreationKeyState.rosterInspectBatchSkippedGUIDs or {}
             entryCreationKeyState.rosterInspectBatchSkippedGUIDs[guid] = true
-            entryCreationKeyState.MarkRosterInspectAttemptFailed(guid, now)
+            if reason == "api" then
+                entryCreationKeyState.MarkRosterInspectAttemptFailed(guid, now)
+            end
         end
         return false
     end)
