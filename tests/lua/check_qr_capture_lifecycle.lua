@@ -436,6 +436,10 @@ Screenshot = function()
         quality = cvars.screenshotQuality,
     }
     local transport_state = harness and harness.QRTransportState()
+    if gameplay_challenge_reload and screenshot_attempts == 1 then
+        assert(transport_state.transportJobForce,
+            "first capture after challenge reload did not honor the deferred manual request")
+    end
     if env.lfgRosterFallback or env.lfgRosterOverflow then
         local multipart = transport_state and transport_state.overflowState
         env.lfgRosterWires = env.lfgRosterWires or {}
@@ -918,6 +922,10 @@ if gameplay_combat or gameplay_challenge_reload then
     else
         assert(state.challengeDormant and not state.scanTickerActive,
             "active challenge reload did not stop the scan ticker")
+        SlashCmdList.APSCOUT("shotnow")
+        state = harness.QRTransportState()
+        assert(state.screenshotPendingForce and #screenshot_times == 0,
+            "manual capture after a challenge reload did not queue for safe resume")
         assert(not state.challengeDormantOptionalEventsRegistered
                and not event_frame.events.GROUP_ROSTER_UPDATE
                and not event_frame.events.CHAT_MSG_ADDON
@@ -1367,8 +1375,14 @@ for _ = 1, (overflow_interaction_close
             assert(screenshot_attempts == 0 and not harness.QRTransportState().screenshotPendingForce,
                 "queued force bypassed unreadable idle listing or kept retrying it")
             env.idleForceStep = "known"
-            env.idleLFGKnown = true
+            event_frame.scripts.OnEvent(event_frame, "SCREENSHOT_STARTED")
+            chat_lockdown = true
             SlashCmdList.APSCOUT("shotnow")
+            assert(harness.QRTransportState().screenshotPendingForce,
+                "lockdown manual request did not queue behind an external capture")
+            env.idleLFGKnown = true
+            chat_lockdown = false
+            event_frame.scripts.OnEvent(event_frame, "SCREENSHOT_SUCCEEDED")
         end
     end
 
@@ -3438,7 +3452,7 @@ elseif fixture_mode == "idle-shotnow-lfg-unknown" then
     assert(#screenshot_times == 1 and screenshot_attempts == 1 and env.idleForceStep == "known"
            and not state.sessionActive and not state.screenshotPendingForce
            and state.terminalClearDispatchCount == 0,
-        "manual capture with confirmed idle listing was not preserved")
+        "deferred manual capture did not recover when Group Finder became readable")
 elseif fixture_mode == "roster-join-inspect" then
     assert(#screenshot_times >= 2
         and harness.QRTransportState().lastSnapshotHash ~= env.firstRosterHash,

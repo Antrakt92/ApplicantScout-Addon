@@ -325,7 +325,6 @@ local entryCreationKeyState = {
     qrTransportJobTerminalClearPreCaptureFailureRecorded = false,
     qrTransportJobInteractionActiveAtCapture = false,
     qrTransportJobOverflowGeneration = nil,
-    qrTransportJobLFGReadsAllowed = true,
     SCREENSHOT_CVAR_RESTORE_DELAY_S = 0.05,
     screenshotCVarLeaseGeneration = 0,
     SCREENSHOT_FAILURE_MAX_ATTEMPTS = 2,
@@ -345,7 +344,6 @@ local entryCreationKeyState = {
     screenshotPendingForce = false,
     screenshotPendingTerminalClear = false,
     screenshotPendingSessionGen = nil,
-    screenshotPendingLFGReadsAllowed = true,
     screenshotLastResult = "never",
     QR_TRANSPORT_JOB_TIMEOUT_S = 8.0,
     QR_RECOVERY_NOTICE_COOLDOWN_S = 30,
@@ -452,20 +450,14 @@ entryCreationKeyState.ClearPendingForcedScreenshot = function()
     entryCreationKeyState.screenshotPendingForce = false
     entryCreationKeyState.screenshotPendingTerminalClear = false
     entryCreationKeyState.screenshotPendingSessionGen = nil
-    entryCreationKeyState.screenshotPendingLFGReadsAllowed = true
 end
 
-entryCreationKeyState.QueuePendingForcedScreenshot = function(
-    terminalClear,
-    lfgReadsAllowed
-)
+entryCreationKeyState.QueuePendingForcedScreenshot = function(terminalClear)
     entryCreationKeyState.screenshotPendingForce = true
     if terminalClear then
         entryCreationKeyState.screenshotPendingTerminalClear = true
     end
     entryCreationKeyState.screenshotPendingSessionGen = sessionGen
-    entryCreationKeyState.screenshotPendingLFGReadsAllowed =
-        lfgReadsAllowed ~= false
 end
 
 entryCreationKeyState.TakePendingForcedScreenshot = function()
@@ -473,21 +465,16 @@ entryCreationKeyState.TakePendingForcedScreenshot = function()
     local terminalClear =
         entryCreationKeyState.screenshotPendingTerminalClear == true
     local pendingSessionGen = entryCreationKeyState.screenshotPendingSessionGen
-    local lfgReadsAllowed =
-        entryCreationKeyState.screenshotPendingLFGReadsAllowed ~= false
     entryCreationKeyState.ClearPendingForcedScreenshot()
-    return pending, terminalClear, pendingSessionGen, lfgReadsAllowed
+    return pending, terminalClear, pendingSessionGen
 end
 
 -- Shared forced-or-dirty branch for the MaybeTriggerScreenshot early-outs:
 -- forced work is queued for the next safe ticker, normal work stays dirty.
 -- extraFlag also flags paint-dirty for the in-flight-screenshot path.
-local function queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed, extraFlag)
+local function queueForcedOrMarkDirty(force, terminalClear, extraFlag)
     if force then
-        entryCreationKeyState.QueuePendingForcedScreenshot(
-            terminalClear,
-            lfgReadsAllowed
-        )
+        entryCreationKeyState.QueuePendingForcedScreenshot(terminalClear)
     else
         pendingShotDirty = true
         if extraFlag then
@@ -537,8 +524,7 @@ entryCreationKeyState.TerminalClearRetryBudgetRemaining = function()
 end
 
 entryCreationKeyState.DispatchPendingForcedScreenshot = function()
-    local pendingForce, pendingTerminalClear,
-          pendingSessionGen, pendingLFGReadsAllowed =
+    local pendingForce, pendingTerminalClear, pendingSessionGen =
         entryCreationKeyState.TakePendingForcedScreenshot()
     if not pendingForce or pendingSessionGen ~= sessionGen then
         return false
@@ -555,8 +541,8 @@ entryCreationKeyState.DispatchPendingForcedScreenshot = function()
     if entryCreationKeyState.TerminalClearOwnsTransport() then
         return false
     end
-    local currentLFGReadsAllowed = pendingLFGReadsAllowed
-        and not IsChatMessagingLockdown()
+    -- This job starts a fresh snapshot after deferral, using the current guard.
+    local currentLFGReadsAllowed = not IsChatMessagingLockdown()
     return MaybeTriggerScreenshot(true, nil, nil, currentLFGReadsAllowed) ~= false
 end
 
@@ -2111,10 +2097,7 @@ entryCreationKeyState.SuspendQRTransportForGameplay = function()
         entryCreationKeyState.qrTransportJobTerminalClear == true
 
     if wasForce then
-        entryCreationKeyState.QueuePendingForcedScreenshot(
-            wasTerminalClear,
-            entryCreationKeyState.qrTransportJobLFGReadsAllowed
-        )
+        entryCreationKeyState.QueuePendingForcedScreenshot(wasTerminalClear)
     elseif isSessionActive then
         pendingShotDirty = true
     end
@@ -6955,7 +6938,6 @@ entryCreationKeyState.ClearQRTransportJob = function(jobGen)
     entryCreationKeyState.qrTransportJobTerminalClearPreCaptureFailureRecorded = false
     entryCreationKeyState.qrTransportJobInteractionActiveAtCapture = false
     entryCreationKeyState.qrTransportJobOverflowGeneration = nil
-    entryCreationKeyState.qrTransportJobLFGReadsAllowed = true
     entryCreationKeyState.qrTransportJobForce = false
     if not jobGen or entryCreationKeyState.screenshotAwaitingJobGen == jobGen then
         entryCreationKeyState.screenshotAwaitingResult = false
@@ -7233,7 +7215,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
     -- terminal clears and /apscout shotnow. Queue forced work for the first
     -- safe ticker after gameplay ends; normal work remains dirty and is rebuilt.
     if entryCreationKeyState.RefreshQRGameplaySuppression() then
-        queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
+        queueForcedOrMarkDirty(force, terminalClear)
         return
     end
 
@@ -7269,14 +7251,14 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
     -- twice concurrently: a forced/manual or terminal request waits until the
     -- old event (or watchdog timeout) is consumed, then rebuilds current state.
     if entryCreationKeyState.screenshotAwaitingResult then
-        queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed, true)
+        queueForcedOrMarkDirty(force, terminalClear, true)
         return
     end
 
     if entryCreationKeyState.IsExternalScreenshotBusy() then
         entryCreationKeyState.screenshotLastResult =
             "deferred: external screenshot"
-        queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
+        queueForcedOrMarkDirty(force, terminalClear)
         return
     end
 
@@ -7327,7 +7309,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                or (overflow and not overflow.lfgUnavailable) then
                 -- A hosted multipart transfer must wait for listing-epoch
                 -- reconciliation. No clean group means no fallback authority.
-                queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
+                queueForcedOrMarkDirty(force, terminalClear)
                 return
             end
         end
@@ -7531,8 +7513,6 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
     entryCreationKeyState.qrTransportJobInteractionActiveAtCapture = false
     entryCreationKeyState.qrTransportJobOverflowGeneration =
         overflowInUse and overflowState and overflowState.generation or nil
-    entryCreationKeyState.qrTransportJobLFGReadsAllowed =
-        lfgReadsAllowed ~= false
     entryCreationKeyState.qrTransportJobForce = force and true or false
     -- WHY: terminal clears are delayed until the QR paints. If a new session
     -- starts before that callback, the stale clear must not wipe the companion
@@ -7635,7 +7615,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                     "deferred: external screenshot"
                 entryCreationKeyState.ClearQRTransportJob(jobGen)
                 _ReleaseForceVisibleShotLease(forceVisibleShotGen)
-                queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
+                queueForcedOrMarkDirty(force, terminalClear)
                 return true
             end
             -- A manual screenshot can begin while the painted QR settles.
@@ -7682,7 +7662,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
                     entryCreationKeyState
                         .RefundTerminalClearDispatchForCurrentJob()
                 end
-                queueForcedOrMarkDirty(force, terminalClear, lfgReadsAllowed)
+                queueForcedOrMarkDirty(force, terminalClear)
                 _ReleaseForceVisibleShotLease(forceVisibleShotGen)
                 return true
             end
@@ -8013,6 +7993,7 @@ if type(_addonNS.ApplicantScoutFixtureHarness) == "table" then
             screenshotLastResult = entryCreationKeyState.screenshotLastResult,
             transportJobStartedAt =
                 entryCreationKeyState.qrTransportJobStartedAt,
+            transportJobForce = entryCreationKeyState.qrTransportJobForce == true,
             transportCaptureRequestedAt =
                 entryCreationKeyState.qrTransportJobCaptureRequestedAt,
             qrFrameStrata = qrFrame and qrFrame.GetFrameStrata
@@ -8767,17 +8748,17 @@ entryCreationKeyState.RequestForcedSnapshot = function()
         APSPrint("forced snapshot skipped — enable ApplicantScout first")
         return false, "disabled"
     end
+    if entryCreationKeyState.RefreshQRGameplaySuppression() then
+        entryCreationKeyState.QueuePendingForcedScreenshot(false)
+        APSPrint("forced snapshot deferred — gameplay suppression: "
+                 .. tostring(entryCreationKeyState.qrGameplaySuppressionReason))
+        return true, "deferred"
+    end
     if not qrFrameCreated then
         APSPrint("forced snapshot skipped — QR frame unavailable; /reload and retry")
         return false, "qr-frame-unavailable"
     end
     local lfgReadsAllowed = not IsChatMessagingLockdown()
-    if entryCreationKeyState.RefreshQRGameplaySuppression() then
-        entryCreationKeyState.QueuePendingForcedScreenshot(false, lfgReadsAllowed)
-        APSPrint("forced snapshot deferred — gameplay suppression: "
-                 .. tostring(entryCreationKeyState.qrGameplaySuppressionReason))
-        return true, "deferred"
-    end
     local entry, listingStateKnown = CheckSessionTransition(lfgReadsAllowed)
     local requested, reason = MaybeTriggerScreenshot(
         true, entry, nil, lfgReadsAllowed, listingStateKnown
