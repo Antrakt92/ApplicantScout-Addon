@@ -79,13 +79,31 @@ class _InertiaPageParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.pages: list[str] = []
+        self._script_chunks: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag.casefold() != "div":
-            return
         attributes = dict(attrs)
-        if attributes.get("id") == "app" and attributes.get("data-page") is not None:
+        if (
+            tag == "div"
+            and attributes.get("id") == "app"
+            and attributes.get("data-page") is not None
+        ):
             self.pages.append(attributes["data-page"] or "")
+        elif (
+            tag == "script"
+            and attributes.get("data-page") == "app"
+            and attributes.get("type") == "application/json"
+        ):
+            self._script_chunks = []
+
+    def handle_data(self, data: str) -> None:
+        if self._script_chunks is not None:
+            self._script_chunks.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self._script_chunks is not None:
+            self.pages.append("".join(self._script_chunks))
+            self._script_chunks = None
 
 
 def _strict_tag(tag: str) -> str:

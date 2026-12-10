@@ -166,6 +166,19 @@ def test_parse_public_page_extracts_one_inertia_payload():
         parse_public_page("<html></html>")
 
 
+def test_parse_public_page_extracts_inertia_json_script():
+    page = _page()
+    page["props"]["releases"]["data"][0]["changelog"] = "R&D &amp; fixes"
+    script = f'<script data-page="app" type="application/json">{json.dumps(page)}</script>'
+    document = f'<html><script>window.app = {{}};</script>{script}<div id="app"></div></html>'
+
+    assert parse_public_page(document) == page
+
+    legacy = f'<div id="app" data-page="{escape(json.dumps(page), quote=True)}"></div>'
+    with pytest.raises(MarketplaceVerificationError, match="2 Inertia"):
+        parse_public_page(script + legacy)
+
+
 def test_public_release_requires_exact_identity_and_processed_stable_metadata():
     ready, message, release = _evaluate(_page())
 
