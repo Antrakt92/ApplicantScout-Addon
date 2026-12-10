@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.14.13 - 10-Dec-2026 — More reliable QR captures and raid updates
+
+Paired release with ApplicantScout Companion `0.25.1`.
+
+### Addon
+
+- Run a queued `/apscout shotnow` once captures can resume, including after reloading inside an active Mythic+ run. Check Group Finder access when the snapshot is taken.
+- Keep the QR frame under the cursor while dragging it during a capture.
+- Preserve the last confirmed roster while a member's identity is temporarily unavailable. Limit repeated raid inspections so one unresponsive member won't hold up the others.
+- Skip follower NPCs in Auto Hi and resume queued greetings when a player's identity becomes available.
+
+### Companion
+
+- Resolve conflicting records for the same Mythic+ dungeon and key before calculating Fit.
+- Wait for a fresh QR snapshot before fetching Warcraft Logs for rows restored from cache. Keep settings, screenshot-folder warnings, and update progress consistent during background work.
+- The screenshot and QR format remains compatible with previous supported versions.
+
 ## 0.14.12 - 02-Dec-2026 — Retail 12.1.7 and faster Party access
 
 Paired release with ApplicantScout Companion `0.25.0`.
