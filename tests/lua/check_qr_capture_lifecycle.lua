@@ -595,6 +595,7 @@ local function frame_stub(name)
     end
     function frame:ClearAllPoints()
         if self.name == "ApplicantScoutQRFrame" then
+            self.anchorClearCount = (self.anchorClearCount or 0) + 1
             qr_mutation_count = qr_mutation_count + 1
         end
     end
@@ -807,8 +808,13 @@ if fixture_mode == "qr-position" then
     SlashCmdList.APSCOUT("qrreset")
     assert(ApplicantScoutDB.qrFramePosition == nil and qr.offsetX == 0 and qr.offsetY == 0,
         "reset did not restore the default top-left anchor")
-    io.write("ok qr capture position\n")
-    return
+    env.qrDragProbe = {
+        frame = qr,
+        moveTo = function(dx, dy)
+            frameLeft = UIParent:GetLeft() * parentScale / qrScale + dx
+            frameTop = UIParent:GetTop() * parentScale / qrScale + dy
+        end,
+    }
 end
 assert(cvars.screenshotFormat == "png" and cvars.screenshotQuality == "3",
     "PLAYER_ENTERING_WORLD changed screenshot CVars before a capture")
@@ -1271,6 +1277,33 @@ for _ = 1, (overflow_interaction_close
         if not ticker.cancelled and ticker.next_due <= now and not hold_info_panel_poll then
             ticker.next_due = ticker.next_due + ticker.period
             ticker.callback()
+        end
+    end
+
+    if env.qrDragProbe then
+        local probe = env.qrDragProbe
+        local qr = probe.frame
+        if not probe.started and not harness.QRTransportState().suppressedByGameplay then
+            assert(qr:IsShown(), "QR drag requires the visible move mode")
+            probe.started = true
+            probe.anchorClearCount = qr.anchorClearCount
+            qr.scripts.OnDragStart(qr)
+            assert(qr.apsMoving, "QR did not claim drag")
+            probe.moveTo(55, -66)
+        end
+        if probe.started and not probe.finished then
+            assert(qr.anchorClearCount == probe.anchorClearCount,
+                "QR paint reanchored the frame during drag")
+            if #screenshot_times > 0 then
+                qr.scripts.OnDragStop(qr)
+                probe.finished = true
+                assert(not qr.apsMoving and qr.anchorClearCount == probe.anchorClearCount + 1,
+                    "drag stop did not restore normal anchoring")
+                local position = assert(ApplicantScoutDB.qrFramePosition)
+                assert(position.x == 55 and position.y == -66
+                       and qr.offsetX == 55 and qr.offsetY == -66,
+                    "drag stop lost the moved position after paint")
+            end
         end
     end
 
@@ -3466,5 +3499,17 @@ assert(final_state.qrFrameStrata == "DIALOG",
     "QR capture did not restore DIALOG frame strata")
 
 print = env.fixture_print
+if env.qrDragProbe then
+    local probe = env.qrDragProbe
+    assert(probe.finished, "drag test did not complete a QR capture")
+    local qr = probe.frame
+    qr.scripts.OnDragStart(qr)
+    probe.moveTo(75, -88)
+    SlashCmdList.APSCOUT("qrmove")
+    assert(not qr.apsMoving and qr.offsetX == 75 and qr.offsetY == -88,
+        "exiting move mode did not settle an in-progress drag")
+    io.write("ok qr capture position\n")
+    return
+end
 print(string.format("ok qr-capture-lifecycle mode=%s shots=%d attempts=%d",
     fixture_mode, #screenshot_times, screenshot_attempts))

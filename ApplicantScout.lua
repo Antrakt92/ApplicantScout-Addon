@@ -2062,6 +2062,7 @@ end
 -- combat and active run/encounter state hide every QR mode, including debug.
 _RefreshQRMouse = function()
     if not qrFrame then return end
+    if not qrMoveMode then _OnQRFrameDragStop(qrFrame) end
     qrFrame:EnableMouse(qrMoveMode and true or false)
 end
 
@@ -2083,6 +2084,7 @@ _RefreshQRVisibility = function()
         suppressShotsUntil = GetTime() + QR_RENDER_SETTLE_S
         pendingShotDirty = true  -- scan-tick drain retries post-grace
     elseif not shouldShow and wasShown then
+        _OnQRFrameDragStop(qrFrame)
         qrFrame:Hide()
     end
     -- Move-mode affordance ("Alt+drag" caption + gold edge). Visible only for
@@ -6602,7 +6604,8 @@ local function PaintQR(matrix, runs, runCount, module_ui_size, jobGen, onComplet
 
     qrFrame:SetSize(frame_ui, frame_ui)
     qrCurrentSize = frame_ui
-    _ApplyQRFramePosition()
+    -- An active drag owns the anchor until its stop handler saves it.
+    if not qrFrame.apsMoving then _ApplyQRFramePosition() end
 
     qrTextureUsed = 0
     local runIndex = 1
