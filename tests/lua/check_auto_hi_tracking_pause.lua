@@ -5,7 +5,7 @@ assert(mode == "disabled" or mode == "reenable-in-challenge"
 
 local memberCount = 2
 local secretGUID = {}
-local partyGUIDs = { party1 = "Party-A" }
+local partyGUIDs = { party1 = "Player-101" }
 local guidReads, groupReads, sent = 0, 0, 0
 local challengeActive = false
 local scheduled = {}
@@ -124,8 +124,8 @@ end
 
 -- Resume adopts the current party without greeting players who joined while
 -- paused. The next genuine join still produces exactly one greeting.
-partyGUIDs.party1 = "Party-A"
-partyGUIDs.party2 = "Party-B"
+partyGUIDs.party1 = "Player-101"
+partyGUIDs.party2 = "Player-102"
 memberCount = 3
 if mode == "reenable-in-challenge" then
     challengeActive = false
@@ -135,7 +135,7 @@ else
 end
 assert(countTimers(0.5) == 0 and countTimers(5) == 0 and countTimers(10) == 0,
     "resume greeted or resampled the complete existing party")
-partyGUIDs.party3 = "Party-C"
+partyGUIDs.party3 = "Player-103"
 memberCount = 4
 harness.ScheduleAutoHiForNewPartyMembers()
 harness.ScheduleAutoHiForNewPartyMembers()

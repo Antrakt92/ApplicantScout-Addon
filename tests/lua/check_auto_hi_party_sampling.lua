@@ -2,7 +2,7 @@ local env = assert(dofile("tests/lua/appscout_fixture_env.lua"))
 
 local member_count = 2
 local secret_guid = {}
-local party_guids = { party1 = "Party-A" }
+local party_guids = { party1 = "Player-101" }
 local scheduled = {}
 local sent = 0
 local lockdown = false
@@ -62,7 +62,7 @@ local function reset_case()
     lockdown = false
     raid_state = false
     member_count = 2
-    party_guids = { party1 = "Party-A" }
+    party_guids = { party1 = "Player-101" }
 end
 
 -- An unreadable initial roster must be primed only after the first complete
@@ -70,7 +70,7 @@ end
 party_guids.party1 = secret_guid
 harness.PrimeAutoHiPartyMembers()
 assert(timer_count(0.5) == 1, "incomplete initial sample did not schedule retry")
-party_guids.party1 = "Party-A"
+party_guids.party1 = "Player-101"
 run_timer(0.5)
 assert(timer_count(10) == 0, "initial incomplete sample greeted an existing member")
 
@@ -79,7 +79,7 @@ reset_case()
 harness.PrimeAutoHiPartyMembers()
 party_guids.party1 = secret_guid
 harness.ScheduleAutoHiForNewPartyMembers()
-party_guids.party1 = "Party-A"
+party_guids.party1 = "Player-101"
 run_timer(0.5)
 assert(timer_count(10) == 0, "recovered GUID was treated as a new party member")
 
@@ -89,7 +89,7 @@ member_count = 3
 party_guids.party2 = secret_guid
 harness.ScheduleAutoHiForNewPartyMembers()
 assert(timer_count(0.5) == 1, "secret new member did not schedule a resample")
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 run_timer(0.5)
 assert(timer_count(10) == 1, "recovered new member did not schedule a greeting")
 harness.ScheduleAutoHiForNewPartyMembers()
@@ -114,7 +114,7 @@ for _, unknown in ipairs({"count", "raid", "raid-sized party"}) do
     assert(timer_count(0.5) == 1, "unknown party retry discarded the baseline")
     member_count = 3
     raid_state = false
-    party_guids.party2 = "Party-B"
+    party_guids.party2 = "Player-102"
     run_timer(0.5)
     run_timer(10)
     assert(sent == 1, "recovered party " .. unknown .. " swallowed a new member")
@@ -124,7 +124,7 @@ end
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 raid_state = nil
 run_timer(10)
@@ -139,11 +139,11 @@ assert(sent == 1, "pending greeting did not recover after party context cleared"
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 lockdown = true
 run_timer(10)
-party_guids.party2 = "Party-C"
+party_guids.party2 = "Player-103"
 lockdown = false
 run_timer(1.0)
 assert(sent == 0 and timer_count(10) == 1, "send retry used a stale party sample")
@@ -155,14 +155,14 @@ assert(sent == 1, "replacement newcomer did not receive a confirmed greeting")
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 lockdown = true
 run_timer(10)
 for _ = 1, 4 do
     party_guids.party2 = secret_guid
     run_timer(1.0)
-    party_guids.party2 = "Party-B"
+    party_guids.party2 = "Player-102"
     run_timer(0.5)
     run_timer(10)
 end
@@ -173,7 +173,7 @@ assert(sent == 0 and timer_count(1.0) == 0,
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 harness.ScheduleAutoHiForNewPartyMembers()
 assert(timer_count(10) == 1, "clean join scheduled duplicate greetings")
@@ -184,14 +184,14 @@ assert(sent == 1, "clean join was not greeted exactly once")
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 party_guids.party1 = secret_guid
 harness.ScheduleAutoHiForNewPartyMembers()
 assert(timer_count(10) == 1 and timer_count(0.5) == 1)
 run_timer(10)
 assert(sent == 0, "greeting sent while party composition was incomplete")
-party_guids.party1 = "Party-A"
+party_guids.party1 = "Player-101"
 run_timer(0.5)
 assert(timer_count(10) == 1, "confirmed pending join was not rescheduled")
 run_timer(10)
@@ -201,12 +201,12 @@ assert(sent == 1, "confirmed pending join was lost after incomplete sample")
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 party_guids.party1 = secret_guid
 harness.ScheduleAutoHiForNewPartyMembers()
 run_timer(10)
-party_guids.party1 = "Party-A"
+party_guids.party1 = "Player-101"
 party_guids.party2 = nil
 member_count = 2
 run_timer(0.5)
@@ -223,7 +223,7 @@ harness.ScheduleAutoHiForNewPartyMembers()
 for _ = 1, 5 do run_timer(0.5) end
 assert(timer_count(0.5) == 0 and timer_count(10) == 0 and sent == 0,
     "persistent incomplete sample escaped its retry budget")
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.FireEvent("PLAYER_REGEN_ENABLED")
 assert(timer_count(10) == 1, "combat-end did not recover pending party sample")
 run_timer(10)
@@ -234,14 +234,14 @@ assert(sent == 1, "combat-end recovery did not greet the confirmed join")
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 lockdown = true
 run_timer(10)
 assert(timer_count(1.0) == 1, "lockdown did not schedule chat retry")
 lockdown = false
 member_count = 4
-party_guids.party3 = "Party-C"
+party_guids.party3 = "Player-103"
 harness.ScheduleAutoHiForNewPartyMembers()
 assert(timer_count(10) == 1, "new generation did not retain a greeting")
 run_timer(1.0)
@@ -253,7 +253,7 @@ assert(sent == 1, "stale chat retry erased the newer pending generation")
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 lockdown = true
 run_timer(10)
@@ -275,7 +275,7 @@ ApplicantScoutDB.autoHiGreetNewPartyMembers = true
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 lockdown = true
 local unavailableBefore = harness.AutoHiRetryState("new-party")
@@ -294,7 +294,7 @@ assert(unavailableAfter.token ~= unavailableBefore.token
 reset_case()
 harness.SyncAutoHiInitialGroupState()
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 harness.SyncAutoHiInitialGroupState()
 assert(timer_count(10) == 1, "same-state world entry replaced pending baseline")
@@ -309,7 +309,7 @@ harness.SetEnabled(false)
 scheduled = {}
 harness.SetEnabled(true)
 member_count = 3
-party_guids.party2 = "Party-B"
+party_guids.party2 = "Player-102"
 harness.ScheduleAutoHiForNewPartyMembers()
 assert(timer_count(10) == 1, "post-enable join was absorbed as initial baseline")
 harness.SetEnabled(false)
@@ -318,7 +318,7 @@ assert(sent == 0, "disabled addon allowed a stale greeting timer to send")
 scheduled = {}
 harness.SetEnabled(true)
 member_count = 4
-party_guids.party3 = "Party-C"
+party_guids.party3 = "Player-103"
 harness.ScheduleAutoHiForNewPartyMembers()
 run_timer(10)
 assert(sent == 1, "re-enabled addon did not greet the next confirmed join")
@@ -328,9 +328,90 @@ print = fixture_print
 reset_case()
 harness.PrimeAutoHiPartyMembers()
 member_count = 3
-party_guids.party2 = "Party-A"
+party_guids.party2 = "Player-101"
 harness.ScheduleAutoHiForNewPartyMembers()
 assert(timer_count(0.5) == 1 and timer_count(10) == 0,
     "duplicate GUID sample was accepted as complete")
+
+-- A known follower slot is neither a newcomer nor missing identity evidence.
+reset_case()
+harness.PrimeAutoHiPartyMembers()
+member_count = 3
+party_guids.party2 = "Creature-0-1234-0-0-1-0000000000"
+harness.ScheduleAutoHiForNewPartyMembers()
+assert(timer_count(0.5) == 0 and timer_count(10) == 0,
+    "follower NPC was treated as a player newcomer")
+member_count = 4
+party_guids.party3 = "Player-103"
+harness.ScheduleAutoHiForNewPartyMembers()
+run_timer(10)
+assert(sent == 1, "the human newcomer was lost in a mixed follower party")
+
+-- A party containing only followers cannot receive the join greeting.
+reset_case()
+member_count = 0
+party_guids = {}
+harness.SyncAutoHiInitialGroupState()
+member_count = 2
+party_guids.party1 = "Creature-0-1234-0-0-1-0000000000"
+harness.ScheduleAutoHiIfGroupJoined()
+if timer_count(5) > 0 then run_timer(5) end
+assert(sent == 0, "joining a follower-only party sent a player greeting")
+member_count = 0
+harness.ScheduleAutoHiIfGroupJoined()
+member_count = 2
+party_guids.party1 = "Player-101"
+harness.ScheduleAutoHiIfGroupJoined()
+run_timer(5)
+assert(sent == 1, "joining a human party no longer sent a greeting")
+
+-- A genuine group join can be visible before its first member GUID resolves.
+reset_case()
+member_count = 0
+harness.SyncAutoHiInitialGroupState()
+member_count = 2
+party_guids.party1 = secret_guid
+harness.ScheduleAutoHiIfGroupJoined()
+run_timer(5)
+assert(sent == 0, "group join greeted while all player identities were unknown")
+party_guids.party1 = "Player-101"
+while timer_count(0.5) > 0 do run_timer(0.5) end
+assert(sent == 1, "group greeting was lost after the identity became readable")
+
+-- A persistently unreadable first member gets a finite number of samples.
+reset_case()
+member_count = 0
+harness.SyncAutoHiInitialGroupState()
+member_count = 2
+party_guids.party1 = secret_guid
+harness.ScheduleAutoHiIfGroupJoined()
+run_timer(5)
+local samples = 0
+while timer_count(0.5) > 0 do
+    samples = samples + 1
+    assert(samples <= 10, "group join identity resampled without a bound")
+    run_timer(0.5)
+end
+assert(sent == 0 and samples > 0, "unknown group join did not apply bounded resampling")
+
+-- A transient unreadable identity must not cancel an active chat retry.
+reset_case()
+member_count = 0
+harness.SyncAutoHiInitialGroupState()
+member_count = 2
+party_guids.party1 = "Player-101"
+harness.ScheduleAutoHiIfGroupJoined()
+lockdown = true
+run_timer(5)
+assert(timer_count(1.0) == 1, "initial chat lockdown did not queue the group retry")
+lockdown = false
+party_guids.party1 = secret_guid
+run_timer(1.0)
+assert(sent == 0 and timer_count(0.5) == 1,
+    "temporary identity loss cancelled a valid group chat retry")
+party_guids.party1 = "Player-101"
+run_timer(0.5)
+assert(sent == 1 and timer_count(1.0) == 0,
+    "group chat retry did not send exactly once once identity recovered")
 
 fixture_print("auto-hi-party-sampling-ok")

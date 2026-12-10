@@ -3048,8 +3048,8 @@ def test_auto_hi_group_send_retries_bounded_when_lockdown_blocks_send():
     assert "AUTO_HI_MAX_RETRIES" in source
     assert "autoHiGroupRetryToken" in source
     assert "autoHiGroupRetryDeadline" in source
-    assert "entryCreationKeyState.TrySendAutoHiWithRetry = function(kind, generation, attempt)" in auto_hi_body
-    assert "entryCreationKeyState.ScheduleAutoHiSendRetry = function(kind, generation, attempt, reason)" in auto_hi_body
+    assert "entryCreationKeyState.TrySendAutoHiWithRetry = function(kind, generation, attempt, sampleAttempt)" in auto_hi_body
+    assert "entryCreationKeyState.ScheduleAutoHiSendRetry = function(kind, generation, attempt, reason, sampleAttempt)" in auto_hi_body
     assert 'kind == "group"' in auto_hi_body
     assert "generation ~= entryCreationKeyState.autoHiGroupGen" in auto_hi_body
     assert "local ok, reason = entryCreationKeyState.SendAutoHiChatMessage(message)" in auto_hi_body

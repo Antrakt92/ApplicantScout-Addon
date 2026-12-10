@@ -1147,13 +1147,8 @@ entryCreationKeyState.ReadActiveLFGEntry = function()
 end
 
 entryCreationKeyState.IsGroupedForAutoHi = function()
-    -- Secret-safety: unknown size fails closed; raids are excluded like the
-    -- newcomer path (DB documents raids as out of scope) and unknown raid
-    -- state also fails closed. Mirrors AutoHiChatChannel.
-    if entryCreationKeyState.CleanUnitAPIBoolean(IsInRaid) ~= false then return false end
-    local groupMemberCount = entryCreationKeyState.AutoHiGroupMemberCount()
-    if groupMemberCount == nil then return false end
-    return groupMemberCount > 1
+    local players, complete, isParty = entryCreationKeyState.CollectAutoHiPartyMemberGUIDs()
+    return next(players) ~= nil, isParty ~= false and not complete
 end
 
 entryCreationKeyState.AutoHiChatChannel = function()
@@ -1247,7 +1242,7 @@ entryCreationKeyState.AutoHiContextReady = function(kind, generation)
     return false
 end
 
-entryCreationKeyState.ScheduleAutoHiSendRetry = function(kind, generation, attempt, reason)
+entryCreationKeyState.ScheduleAutoHiSendRetry = function(kind, generation, attempt, reason, sampleAttempt)
     if not entryCreationKeyState.IsAutoHiSendRetryable(reason) then
         entryCreationKeyState.autoHiLastSendStatus =
             kind .. " failed: " .. tostring(reason or "unknown")
@@ -1266,7 +1261,8 @@ entryCreationKeyState.ScheduleAutoHiSendRetry = function(kind, generation, attem
         entryCreationKeyState.ClearAutoHiAttemptState(kind)
         return false
     end
-    if not entryCreationKeyState.AutoHiContextReady(kind, generation) then
+    local ready, identityUnknown = entryCreationKeyState.AutoHiContextReady(kind, generation)
+    if not ready and not identityUnknown then
         entryCreationKeyState.ClearAutoHiAttemptState(kind)
         return false
     end
@@ -1294,12 +1290,12 @@ entryCreationKeyState.ScheduleAutoHiSendRetry = function(kind, generation, attem
     C_Timer.After(delay, function()
         if retryToken ~= entryCreationKeyState[tokenField] then return end
         entryCreationKeyState[deadlineField] = nil
-        entryCreationKeyState.TrySendAutoHiWithRetry(kind, generation, attempt + 1)
+        entryCreationKeyState.TrySendAutoHiWithRetry(kind, generation, attempt + 1, sampleAttempt)
     end)
     return true
 end
 
-entryCreationKeyState.TrySendAutoHiWithRetry = function(kind, generation, attempt)
+entryCreationKeyState.TrySendAutoHiWithRetry = function(kind, generation, attempt, sampleAttempt)
     if kind == "new-party"
        and entryCreationKeyState.IsAutoHiTrackingEnabled()
        and generation == entryCreationKeyState.autoHiNewPartyMemberGen
@@ -1307,7 +1303,19 @@ entryCreationKeyState.TrySendAutoHiWithRetry = function(kind, generation, attemp
        and not entryCreationKeyState.ConfirmAutoHiPendingPartyMembers() then
         return false
     end
-    if not entryCreationKeyState.AutoHiContextReady(kind, generation) then
+    local ready, identityUnknown = entryCreationKeyState.AutoHiContextReady(kind, generation)
+    if not ready then
+        sampleAttempt = sampleAttempt or 0
+        if identityUnknown
+           and sampleAttempt < entryCreationKeyState.AUTO_HI_PARTY_SAMPLE_MAX_RETRIES
+           and C_Timer and C_Timer.After then
+            -- A group identity resample must not consume or restart a chat retry.
+            C_Timer.After(entryCreationKeyState.AUTO_HI_PARTY_SAMPLE_RETRY_DELAY_S, function()
+                if generation ~= entryCreationKeyState.autoHiGroupGen then return end
+                entryCreationKeyState.TrySendAutoHiWithRetry(kind, generation, attempt, sampleAttempt + 1)
+            end)
+            return false, "identity-pending"
+        end
         entryCreationKeyState.ClearAutoHiAttemptState(kind)
         return false, "inactive"
     end
@@ -1331,7 +1339,8 @@ entryCreationKeyState.TrySendAutoHiWithRetry = function(kind, generation, attemp
         kind,
         generation,
         attempt,
-        reason
+        reason,
+        sampleAttempt
     )
 end
 
@@ -1356,12 +1365,15 @@ entryCreationKeyState.CollectAutoHiPartyMemberGUIDs = function()
     end
     local expectedPartyMembers = groupMemberCount - 1
     local complete = true
+    local seenGUIDs = {}
     for i = 1, expectedPartyMembers do
         local guid = entryCreationKeyState.UnitGUIDForRoster("party" .. i)
-        if guid ~= "" and not guids[guid] then
-            guids[guid] = true
-        else
+        if guid == "" or seenGUIDs[guid] then
             complete = false
+        else
+            seenGUIDs[guid] = true
+            -- Followers occupy party slots but never receive Auto Hi.
+            if guid:find("^Player%-") then guids[guid] = true end
         end
     end
     return guids, complete, true
@@ -1581,8 +1593,6 @@ entryCreationKeyState.ScheduleAutoHiIfGroupJoined = function()
     C_Timer.After(entryCreationKeyState.AUTO_HI_DELAY_S, function()
         if groupGen ~= entryCreationKeyState.autoHiGroupGen then return end
         if not entryCreationKeyState.IsAutoHiTrackingEnabled() then return end
-        if not entryCreationKeyState.IsGroupedForAutoHi() then return end
-
         entryCreationKeyState.TrySendAutoHiWithRetry("group", groupGen, 1)
     end)
 end
