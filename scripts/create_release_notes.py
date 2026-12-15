@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import argparse
 import re
+from datetime import date
 from pathlib import Path
 
+_GITHUB_LIMIT = 125_000
+_SHORTENED_LIMIT = 120_000
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 _SEMVER_TAG = re.compile(rf"^v(?P<version>{_SEMVER})$")
 _LEVEL_TWO_HEADING = re.compile(
@@ -20,8 +24,67 @@ class ReleaseNotesError(ValueError):
     """The changelog cannot produce notes for the requested exact tag."""
 
 
+def _release_day(title: str) -> str:
+    # Headings use English months even on machines with another locale.
+    label = title.split()[2]
+    try:
+        day, month, year = label.split("-")
+        if not re.fullmatch(r"[0-9]{2}-[A-Za-z]{3}-[0-9]{4}", label):
+            raise ValueError
+        date(int(year), _MONTHS.index(month) + 1, int(day))
+    except ValueError as exc:
+        raise ReleaseNotesError(f"Expected DD-MMM-YYYY in release heading: {title}") from exc
+    return label
+
+
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _github_notes(text: str, tag: str, headings: list[re.Match[str]]) -> str:
+    start = headings[0].start()
+    full = text[start:].rstrip() + "\n"
+    if _units(full) <= _GITHUB_LIMIT:
+        return full
+
+    # A day can occur again later. A cut is safe only when every day in
+    # the prefix has ended, including any intervening dates.
+    days = [_release_day(heading["title"]) for heading in headings]
+    last = {day: index for index, day in enumerate(days)}
+    through = 0
+    line = 1 + text.count("\n", 0, start)
+    used = 0
+    best = None
+    for index in range(1, len(headings)):
+        through = max(through, last[days[index - 1]])
+        stop = headings[index].start()
+        section = text[headings[index - 1].start() : stop]
+        line += section.count("\n")
+        prefix_size = used + _units(section.rstrip())
+        used += _units(section)
+        if index <= through:
+            continue
+        link = (
+            f"\n\n[Continue from {days[index]}](https://github.com/Antrakt92/"
+            f"ApplicantScout-Addon/blob/{tag}/CHANGELOG.md?plain=1#L{line})\n"
+        )
+        total = prefix_size + _units(link)
+        if total > _SHORTENED_LIMIT:
+            if best is None and total <= _GITHUB_LIMIT:
+                best = (stop, link)
+            break
+        best = (stop, link)
+
+    if best is None:
+        raise ReleaseNotesError(
+            f"Cannot fit the first complete release day and link within {_GITHUB_LIMIT} UTF-16 units"
+        )
+    stop, link = best
+    return text[start:stop].rstrip() + link
+
+
 def extract_release_notes(changelog: str, tag: str) -> str:
-    """Return all released history, excluding future work and validating the tag."""
+    """Validate the tag and return cumulative GitHub notes without future work."""
     tag_match = _SEMVER_TAG.fullmatch(tag)
     if tag_match is None:
         raise ReleaseNotesError(
@@ -87,7 +150,7 @@ def extract_release_notes(changelog: str, tag: str) -> str:
         raise ReleaseNotesError(
             f"CHANGELOG release section {target_version} has no release copy"
         )
-    return normalized[current_heading.start() :].strip() + "\n"
+    return _github_notes(normalized, tag, [heading for heading, _ in releases])
 
 
 def write_release_notes(

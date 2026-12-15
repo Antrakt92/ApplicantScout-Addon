@@ -72,7 +72,7 @@ def test_release_notes_accept_empty_unreleased_section():
     )
 
 
-def test_real_repository_release_notes_include_complete_released_history(tmp_path: Path):
+def test_real_repository_release_notes_keep_complete_history_when_it_fits(tmp_path: Path):
     root = Path(__file__).resolve().parents[1]
     toc = (root / "ApplicantScout.toc").read_text(encoding="utf-8")
     version = re.search(r"(?m)^## Version: ([0-9]+\.[0-9]+\.[0-9]+)$", toc)
@@ -90,8 +90,102 @@ def test_real_repository_release_notes_include_complete_released_history(tmp_pat
         changelog[current_start + 1 :],
     )
     assert older_heading is not None
-    assert notes == changelog[current_start:].strip() + "\n"
+    released = changelog[current_start:].strip() + "\n"
+    if len(released.encode("utf-16-le")) <= 250_000:
+        assert notes == released
+    else:
+        assert len(notes.encode("utf-16-le")) <= 250_000
+        prefix, link = notes.rsplit("\n\n[Continue from ", 1)
+        line = int(link.split("#L")[1].removesuffix(")\n"))
+        assert prefix == "\n".join(changelog.split("\n")[:line - 1])[current_start:].rstrip()
+        assert link.split("]")[0] in changelog.split("\n")[line - 1]
     assert "Paired release with ApplicantScout Companion" in notes
+
+
+def test_github_limit_counts_final_newline_and_non_bmp_characters():
+    source = _changelog(current_copy="- 🔥")
+    released = source[source.index("## 1.2.3"):]
+    padding = "x" * (124_999 - len(released.encode("utf-16-le")) // 2) + "\n"
+    assert extract_release_notes(source + padding, "v1.2.3") == released + padding
+
+
+def test_github_overflow_preserves_source_and_links_to_first_omitted_line(tmp_path: Path):
+    source = _changelog(current_copy="- 🔥")
+    released = source[source.index("## 1.2.3"):]
+    source += "x" * (125_000 - len(released.encode("utf-16-le")) // 2) + "\n"
+    changelog = tmp_path / "CHANGELOG.md"
+    original = source.replace("\n", "\r\n").encode()
+    changelog.write_bytes(original)
+    output = tmp_path / "notes.md"
+    write_release_notes(changelog, output, "v1.2.3")
+    assert changelog.read_bytes() == original
+    assert output.read_bytes() == (
+        "## 1.2.3 - 22-Jul-2026 - Current release\n\n- 🔥\n\n"
+        "[Continue from 21-Jul-2026](https://github.com/Antrakt92/ApplicantScout-Addon/"
+        "blob/v1.2.3/CHANGELOG.md?plain=1#L11)\n"
+    ).encode()
+
+
+def test_github_keeps_maximum_complete_dates_even_if_a_day_is_noncontiguous():
+    source = _changelog() + (
+        "\n## 1.2.1 - 20-Jul-2026 - Earlier release\n\n- First.\n"
+        "\n## 1.2.0 - 19-Jul-2026 - Interleaved date\n\n- Second.\n"
+        "\n## 1.1.9 - 20-Jul-2026 - Same day\n\n- " + "x" * 130_000 + "\n"
+    )
+    expected = source[source.index("## 1.2.3"):source.index("## 1.2.1")]
+    assert extract_release_notes(source, "v1.2.3") == (
+        expected + "[Continue from 20-Jul-2026](https://github.com/Antrakt92/"
+        "ApplicantScout-Addon/blob/v1.2.3/CHANGELOG.md?plain=1#L15)\n"
+    )
+
+
+def test_github_preserves_oversized_first_day_in_available_headroom():
+    source = _changelog(current_copy="x" * 122_000).replace("21-Jul", "22-Jul")
+    source += "\n## 1.2.1 - 21-Jul-2026 - Older\n\n- " + "y" * 5000
+    notes = extract_release_notes(source, "v1.2.3")
+    assert 120_000 < len(notes) <= 125_000
+    assert "## 1.2.2" in notes
+    assert "[Continue from 21-Jul-2026]" in notes
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_github_budget_includes_the_link(extra: int):
+    source = _changelog()
+    link = (
+        "[Continue from 20-Jul-2026](https://github.com/Antrakt92/"
+        "ApplicantScout-Addon/blob/v1.2.3/CHANGELOG.md?plain=1#L15)\n"
+    )
+    budget = 120_000 + extra
+    released = source[source.index("## 1.2.3"):]
+    padding = "x" * (budget - len(released + "\n" + link))
+    source = source.replace("Historical work.", padding + "Historical work.")
+    source += "\n## 1.2.1 - 20-Jul-2026 - Older\n\n- " + "y" * 6000
+    notes = extract_release_notes(source, "v1.2.3")
+    if extra:
+        assert "## 1.2.2" not in notes
+        assert "[Continue from 21-Jul-2026]" in notes
+    else:
+        assert len(notes) == 120_000
+        assert notes.endswith(link)
+
+
+def test_github_fails_when_first_day_would_need_splitting():
+    source = _changelog(current_copy="x" * 124_930).replace("21-Jul", "22-Jul")
+    with pytest.raises(ReleaseNotesError, match="125000"):
+        extract_release_notes(source, "v1.2.3")
+
+
+def test_github_fails_when_link_would_overflow_even_at_first_day():
+    source = _changelog(current_copy="x" * 124_900) + "y" * 500
+    with pytest.raises(ReleaseNotesError, match="125000"):
+        extract_release_notes(source, "v1.2.3")
+
+
+@pytest.mark.parametrize("bad_day", ["31-Feb-2026", "21-Foo-2026", "undated"])
+def test_github_rejects_ambiguous_day_boundaries_when_shortening(bad_day):
+    source = _changelog().replace("21-Jul-2026", bad_day) + "x" * 130_000
+    with pytest.raises(ReleaseNotesError, match="DD-MMM-YYYY"):
+        extract_release_notes(source, "v1.2.3")
 
 
 @pytest.mark.parametrize("tag", ["1.2.3", "v01.2.3", "v1.2.3-beta"])
