@@ -110,8 +110,8 @@ local load_state = harness.RosterLoadRetryState()
 assert(load_state.attempt == 1 and not load_state.ready and not load_state.exhausted)
 assert(timer_count(0.5) == 1, "first retry did not use the 0.5s backoff")
 local inspect_state = harness.RosterInspectFailureState("Player-11")
-assert(inspect_state.failures == 1 and not inspect_state.exhausted,
-    "CanInspect=false did not consume the first per-GUID failure")
+assert(inspect_state.failures == 0 and not inspect_state.exhausted,
+    "an out-of-range player consumed a request that never started")
 
 -- Listing/applicant polling continues during the roster wait, but the roster
 -- and RaiderIO builder stays skipped and repeated polls coalesce one timer.
@@ -149,8 +149,8 @@ for index, delay in ipairs(expected_delays) do
 end
 
 inspect_state = harness.RosterInspectFailureState("Player-11")
-assert(inspect_state.failures == 2 and inspect_state.exhausted,
-    "stable uninspectable GUID did not share the session inspect budget")
+assert(inspect_state.failures == 0 and not inspect_state.exhausted,
+    "repeated readiness checks exhausted inspect for the same player")
 local parked_reads = roster_reads
 for _ = 1, 20 do
     local _, deferred, read_delta = poll({ 42 })
@@ -159,18 +159,17 @@ end
 assert(roster_reads == parked_reads and #timers == 0,
     "parked retry retained timer or polling ownership")
 
--- A roster event permits one fresh transport attempt but intentionally keeps
--- the exhausted per-GUID inspect budget for the unchanged member.
+-- An unchanged roster event rearms transport but still honors readiness cooldown.
 harness.FireEvent("GROUP_ROSTER_UPDATE")
 load_state = harness.RosterLoadRetryState()
 inspect_state = harness.RosterInspectFailureState("Player-11")
 assert(load_state.attempt == 0 and load_state.ready and not load_state.exhausted,
     "roster event did not rearm transport loading")
-assert(inspect_state.failures == 2 and inspect_state.exhausted,
-    "roster event bypassed the unchanged GUID inspect budget")
+assert(inspect_state.failures == 0 and not inspect_state.exhausted,
+    "roster event charged an inspect request")
 local _, event_deferred, event_reads = poll({ 42 })
-assert(not event_deferred and event_reads > 0,
-    "roster event did not permit exactly one fresh builder attempt")
+assert(not event_deferred and event_reads > 0 and inspect_requests == 0,
+    "roster event did not rearm the builder or bypassed inspect cooldown")
 
 -- A global INSPECT_READY without an ApplicantScout-owned request must not
 -- consume another addon's/manual inspect state or rearm this parked batch.
@@ -185,11 +184,12 @@ assert(load_state.attempt == before_unowned.attempt
     and load_state.exhausted == before_unowned.exhausted,
     "unowned INSPECT_READY changed roster loading state")
 
--- A real roster/spec signal clears the exhausted identity, allowing one owned
--- request. Only its matching INSPECT_READY can publish the recovered roster.
+-- Walk into inspect range, then recover the same GUID after cooldown without
+-- changing specialization or rejoining. Only the matching result may publish it.
 remote_spec_id = 0
 remote_item_level = 0
-harness.FireEvent("PLAYER_SPECIALIZATION_CHANGED", "party1")
+now = now + 16
+harness.FireEvent("GROUP_ROSTER_UPDATE")
 timers = {}
 local _, recovery_deferred = poll({})
 assert(not recovery_deferred and inspect_requests == 1,

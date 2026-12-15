@@ -145,7 +145,6 @@ local SafeStr, APSPrint, InitDB, StartSession, EndSession, CheckSessionTransitio
       MarkDirty, MaybeTriggerScreenshot, IsChatMessagingLockdown,
       -- Shared settings setters used by slash commands and the setup window.
       _SetEnabled, _SetDebug, _SetAutoMPlusPlaystyle,
-      _SetWidgetTooltip, _SyncAutoMPlusPlaystyleDropdown,
       -- Visibility coordinator + interaction-frame tracking. Replaces direct
       -- qrFrame:Show/Hide calls so a single function decides visibility from
       -- three orthogonal axes: isSessionActive (auto), _qrSuppressedByInteraction
@@ -182,9 +181,7 @@ local lastSnapshotHash, lastShotTime, pendingShotDirty,
       lastQREncodeError
 
 -- The settings section is created lazily inside the shared setup window.
-local settingsFrame, enabledCheckbox,
-      autoMPlusPlaystyleDropdown,
-      autoMPlusPlaystyleFallbackText
+local settingsFrame, enabledCheckbox
 local settingsFrameAttached = false
 
 local lfgEntryCreationHookState = {
@@ -222,6 +219,7 @@ local entryCreationKeyState = {
     -- The 0.5s transport poll must keep listing/applicant state fresh without
     -- rebuilding a roster surface that is already known to be incomplete.
     ROSTER_LOAD_RETRY_DELAYS_S = { 0.5, 2.0, 5.0, 15.0 },
+    ROSTER_LOAD_RECOVERY_POLL_S = 30,
     rosterLoadRetryAttempt = 0,
     rosterLoadRetryReady = true,
     rosterLoadRetryExhausted = false,
@@ -4344,14 +4342,10 @@ local function _MaybeRequestRosterInspect(unit, guid, isSelf)
     end
 
     if entryCreationKeyState.CleanUnitAPIBoolean(CanInspect, unit) ~= true then
-        if entryCreationKeyState.CleanUnitAPIBoolean(IsInRaid) == false then
-            entryCreationKeyState.MarkRosterInspectAttemptFailed(guid, now)
-        else
-            -- An out-of-range raid member can become inspectable later. Limit
-            -- readiness polling without charging a request that never began.
-            entryCreationKeyState.rosterInspectRetryAfterByGUID[guid] =
-                now + entryCreationKeyState.ROSTER_INSPECT_RETRY_COOLDOWN_S
-        end
+        -- An out-of-range member can become inspectable later. Limit readiness
+        -- polling without charging a request that never began.
+        entryCreationKeyState.rosterInspectRetryAfterByGUID[guid] =
+            now + entryCreationKeyState.ROSTER_INSPECT_RETRY_COOLDOWN_S
         return false, "uninspectable"
     end
     local ok = pcall(NotifyInspect, unit)
@@ -7334,12 +7328,29 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         and not terminalClear
         and entryCreationKeyState.qrOverflowState ~= nil
         and entryCreationKeyState.qrOverflowState.rosterIncomplete == true
+    local rosterLoadReady = entryCreationKeyState.ShouldAttemptRosterLoad()
+    local rosterRecoveryProbe = false
+    if rosterLoadReady then
+        entryCreationKeyState.rosterLoadRecoveryDeadline = nil
+    elseif not force and not terminalClear and not rosterLoadDeferredByOverflow
+       and entryCreationKeyState.rosterLoadRetryExhausted then
+        -- A unit can become readable without any membership event. Once the
+        -- short retries are exhausted, sample on the existing ticker at a slow
+        -- cadence. Stable incomplete snapshots still go through normal dedup.
+        local deadline = entryCreationKeyState.rosterLoadRecoveryDeadline
+            or now + entryCreationKeyState.ROSTER_LOAD_RECOVERY_POLL_S
+        rosterRecoveryProbe = now >= deadline
+        if rosterRecoveryProbe then
+            deadline = now + entryCreationKeyState.ROSTER_LOAD_RECOVERY_POLL_S
+        end
+        entryCreationKeyState.rosterLoadRecoveryDeadline = deadline
+    end
     local rosterLoadDeferred = not force
         and not terminalClear
-        and (rosterLoadDeferredByOverflow
-             or not entryCreationKeyState.ShouldAttemptRosterLoad())
+        and (rosterLoadDeferredByOverflow or not (rosterLoadReady or rosterRecoveryProbe))
     local rosterInspectPending = false
-    if not terminalClear and not rosterLoadDeferred and applicantIDs ~= nil then
+    if not terminalClear and not rosterLoadDeferred and not rosterRecoveryProbe
+       and applicantIDs ~= nil then
         -- Always give unresolved party data timeout/failure-budget ownership.
         -- Applicants only control whether the screenshot waits for that batch;
         -- they must not bypass the inspect lifecycle itself.
@@ -7368,6 +7379,11 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         lfgUnavailable,
         rosterLoadDeferred
     )
+    if rosterRecoveryProbe and payload and not entryCreationKeyState.lastPayloadRosterIncomplete then
+        -- Reopen normal sampling as soon as the roster is readable so the
+        -- redundant delivery cannot be replaced by another deferred roster.
+        entryCreationKeyState.ClearRosterLoadRetryState()
+    end
     local latestPayload, latestHash = payload, h
     local latestDirtyGeneration =
         entryCreationKeyState.transportDirtyGeneration or 0
@@ -7554,7 +7570,9 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         -- The next bounded non-terminal resend carries identical bytes. Keep
         -- the successfully painted frame so it can take a second physical
         -- screenshot without repeating the expensive QR encode and texture pass.
-        entryCreationKeyState.qrRenderedPayload = terminalClear and nil or payload
+        if not terminalClear then
+            entryCreationKeyState.qrRenderedPayload = payload
+        end
 
         -- Combat or a run/encounter can begin while encoding and painting yield.
         -- The refresh cancels this generation and preserves only current work.
@@ -7967,6 +7985,7 @@ if type(_addonNS.ApplicantScoutFixtureHarness) == "table" then
             paintInProgress = entryCreationKeyState.qrPaintInProgress == true,
             captureInProgress = entryCreationKeyState.qrCaptureInProgress == true,
             forceVisible = qrForceVisibleForShot == true,
+            renderedPayloadCached = entryCreationKeyState.qrRenderedPayload ~= nil,
             alwaysVisible = qrAlwaysVisible == true,
             qrFrameShown = qrFrame and qrFrame:IsShown() or false,
             screenshotFailureHash = entryCreationKeyState.screenshotFailureHash,
@@ -8558,19 +8577,6 @@ entryCreationKeyState.StartScanTicker()
 
 -- ───────────────────────────────────────────────────────────
 -- Shared setting mutations used by slash commands and the setup window.
--- Tooltip hooks preserve native hover handlers on shared controls.
-_SetWidgetTooltip = function(widget, title, body)
-    widget:HookScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(title)
-        if body then
-            GameTooltip:AddLine(body, 1, 1, 1, true)  -- white, wrap=true
-        end
-        GameTooltip:Show()
-    end)
-    widget:HookScript("OnLeave", function() GameTooltip:Hide() end)
-end
-
 local function _RunDisabledCleanup()
     local wasSessionActive = isSessionActive
     local restoreSessionGen = nil
@@ -8675,26 +8681,9 @@ _SetDebug = function(flag)
     APSPrint("debug " .. (flag and "ON — every scan/emit will print" or "OFF"))
 end
 
-_SyncAutoMPlusPlaystyleDropdown = function()
-    local label = _GetAutoMPlusPlaystyleLabel(
-        ApplicantScoutDB and ApplicantScoutDB.autoMPlusPlaystyle)
-    if autoMPlusPlaystyleDropdown then
-        if type(autoMPlusPlaystyleDropdown.SetDefaultText) == "function" then
-            autoMPlusPlaystyleDropdown:SetDefaultText(label)
-        end
-        if type(autoMPlusPlaystyleDropdown.GenerateMenu) == "function" then
-            pcall(autoMPlusPlaystyleDropdown.GenerateMenu, autoMPlusPlaystyleDropdown)
-        end
-    end
-    if autoMPlusPlaystyleFallbackText then
-        autoMPlusPlaystyleFallbackText:SetText(label .. " (/apscout playstyle)")
-    end
-end
-
 _SetAutoMPlusPlaystyle = function(token, quiet)
     token = _NormalizeAutoMPlusPlaystyleToken(token)
     ApplicantScoutDB.autoMPlusPlaystyle = token
-    _SyncAutoMPlusPlaystyleDropdown()
     if token ~= AUTO_MPLUS_PLAYSTYLE_DISABLED then
         _SetupLFGEntryCreationHooks()
         local frame = _G.LFGListFrame

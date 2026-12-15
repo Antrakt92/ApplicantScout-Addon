@@ -112,6 +112,7 @@ end
 local roster_only = fixture_mode == "roster-only"
     or fixture_mode == "roster-join-inspect"
     or fixture_mode == "roster-change-during-screenshot"
+env.rosterLateIdentityRecovery = fixture_mode == "roster-only" and arg[2] == "late-identity"
 local transient_screenshot_failure = fixture_mode == "screenshot-failure"
 local persistent_screenshot_failure = fixture_mode == "screenshot-always-fail"
 local screenshot_event_failure = fixture_mode == "screenshot-event-failure"
@@ -261,7 +262,7 @@ C_LFGList.HasActiveEntryInfo = function()
         return false
     end
     if env.lfgRosterOverflow then error("injected unreadable listing probe") end
-    return fixture_mode ~= "roster-join-inspect"
+    return fixture_mode ~= "roster-join-inspect" and not env.rosterLateIdentityRecovery
 end
 C_LFGList.GetActiveEntryInfo = function()
     gameplay_lfg_read_calls = gameplay_lfg_read_calls + 1
@@ -436,6 +437,10 @@ Screenshot = function()
         quality = cvars.screenshotQuality,
     }
     local transport_state = harness and harness.QRTransportState()
+    if terminal_shotnow_priority then
+        env.cachedTerminalPayload = env.cachedTerminalPayload
+            or transport_state.renderedPayloadCached ~= (screenshot_attempts <= 2)
+    end
     if gameplay_challenge_reload and screenshot_attempts == 1 then
         assert(transport_state.transportJobForce,
             "first capture after challenge reload did not honor the deferred manual request")
@@ -1267,9 +1272,20 @@ local forced_lockdown_started = false
 local forced_lockdown_released = false
 local forced_lockdown_release_at = nil
 local forced_lockdown_lfg_reads_before = nil
+if env.rosterLateIdentityRecovery then
+    local originalGUID = UnitGUID
+    UnitGUID = function(unit)
+        if unit == "party1" then
+            if now < 1030 then return nil end
+            env.rosterRecoveryReads = (env.rosterRecoveryReads or 0) + 1
+        end
+        return originalGUID(unit)
+    end
+end
 for _ = 1, (overflow_interaction_close
              or overflow_interaction_close_awaiting) and 5000
         or (overflow_mode or listing_recreate) and 2500
+        or env.rosterLateIdentityRecovery and 2400
         or env.lfgRosterOverflow and 800
         or (screenshot_event_timeout or screenshot_late_timeout) and 650 or 360 do
     now = now + frame_step
@@ -1313,6 +1329,12 @@ for _ = 1, (overflow_interaction_close
                     "drag stop lost the moved position after paint")
             end
         end
+    end
+
+    if env.rosterLateIdentityRecovery and now >= 1050 and not env.rosterBackoffChecked then
+        assert(not env.rosterRecoveryReads and harness.RosterLoadRetryState().exhausted,
+            "ordinary scans repeatedly sampled the roster during recovery backoff")
+        env.rosterBackoffChecked = true
     end
 
     if env.qrWatchdog and not env.qrFailureLifted
@@ -3028,6 +3050,8 @@ elseif screenshot_overlap_shotnow then
            and state.deliverySnapshotSendCount == 2,
         "queued shotnow did not settle after the valid ordinary result")
 elseif terminal_shotnow_priority then
+    assert(not env.cachedTerminalPayload,
+        "only a nonterminal screenshot should retain a rendered payload for reuse")
     local state = harness.QRTransportState()
     assert(terminal_shotnow_started
            and terminal_shotnow_await_checked
@@ -3465,6 +3489,14 @@ elseif fixture_mode == "reset-during-screenshot" then
     local state = harness.QRTransportState()
     assert(env.resyncRequested and #screenshot_times == 4 and state.deliverySnapshotSendCount == 2,
         "resync did not complete a fresh pair of captures after the old result drained")
+elseif env.rosterLateIdentityRecovery then
+    assert(harness.LastPayloadRosterCount() == 5,
+        "normal polling did not recover clean roster after the retry budget expired")
+    assert(env.rosterBackoffChecked and #screenshot_times == 4 and screenshot_attempts == 4
+           and screenshot_times[3] >= 1050,
+        "late roster recovery bypassed the backoff or sent more than one pair")
+    assert(not harness.RosterLoadRetryState().exhausted,
+        "complete roster did not retire recovery backoff")
 elseif roster_only then
     assert(#screenshot_times == 2, string.format(
         "changed roster-only snapshot got %d captures instead of exactly two",

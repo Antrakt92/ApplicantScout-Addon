@@ -1408,7 +1408,7 @@ def test_nonterminal_snapshots_get_short_redundant_resend_without_periodic_heart
         track_idx,
     )
     paint_success_idx = screenshot_body.index(
-        "entryCreationKeyState.qrRenderedPayload = terminalClear and nil or payload"
+        "if not terminalClear then\n            entryCreationKeyState.qrRenderedPayload = payload"
     )
     paint_invalidate_idx = screenshot_body.index(
         "entryCreationKeyState.qrRenderedPayload = nil",
@@ -2256,19 +2256,6 @@ def test_disable_cleanup_restores_cvars_after_terminal_clear_retry_capture_windo
     )
     assert "RestoreScreenshotCVarsWhenSafe(" in cleanup_body
     assert "restoreSessionGen" in cleanup_body
-
-
-def test_widget_tooltip_preserves_native_hover_scripts():
-    source = _lua_source()
-    tooltip_body = _slice_between(
-        source,
-        "_SetWidgetTooltip = function(widget, title, body)",
-        "local function _RunDisabledCleanup()",
-    )
-    assert 'widget:HookScript("OnEnter"' in tooltip_body
-    assert 'widget:HookScript("OnLeave"' in tooltip_body
-    assert 'widget:SetScript("OnEnter"' not in tooltip_body
-
 
 
 def test_single_use_constants_do_not_consume_top_level_lua51_local_slots():
@@ -4377,6 +4364,14 @@ def test_roster_only_snapshot_gets_one_bounded_redundant_capture(pytestconfig):
     ).strip()
 
     assert output == "ok qr-capture-lifecycle mode=roster-only shots=2 attempts=2"
+
+
+def test_exhausted_roster_recovers_without_a_membership_event(pytestconfig):
+    output = _run_lua_script(
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-only", "late-identity"
+    ).strip()
+
+    assert output == "ok qr-capture-lifecycle mode=roster-only shots=4 attempts=4"
 
 
 @pytest.mark.parametrize("mode", [
