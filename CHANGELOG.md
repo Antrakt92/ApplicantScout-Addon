@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.14 - 15-Dec-2026 — Party roster recovery
+
+Paired release with ApplicantScout Companion `0.25.2`.
+
+### Addon
+
+- Retry party inspections when out-of-range players become inspectable without using up the request budget while they are out of range.
+- Recover a temporarily unreadable roster after the short retries run out, even when nobody joins or leaves.
+
+### Companion
+
+- Let WoW sync restart when a previous watcher has already exited after a stop timeout.
+- The screenshot and QR format remains compatible with previous supported versions.
+
 ## 0.14.13 - 10-Dec-2026 — More reliable QR captures and raid updates
 
 Paired release with ApplicantScout Companion `0.25.1`.
