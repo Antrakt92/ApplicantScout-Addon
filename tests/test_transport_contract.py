@@ -4366,9 +4366,10 @@ def test_roster_only_snapshot_gets_one_bounded_redundant_capture(pytestconfig):
     assert output == "ok qr-capture-lifecycle mode=roster-only shots=2 attempts=2"
 
 
-def test_exhausted_roster_recovers_without_a_membership_event(pytestconfig):
+@pytest.mark.parametrize("phase", ["late-identity", "late-identity-hosted"])
+def test_exhausted_roster_recovers_without_a_membership_event(pytestconfig, phase):
     output = _run_lua_script(
-        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-only", "late-identity"
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-only", phase
     ).strip()
 
     assert output == "ok qr-capture-lifecycle mode=roster-only shots=4 attempts=4"

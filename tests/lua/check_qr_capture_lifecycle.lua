@@ -112,7 +112,9 @@ end
 local roster_only = fixture_mode == "roster-only"
     or fixture_mode == "roster-join-inspect"
     or fixture_mode == "roster-change-during-screenshot"
-env.rosterLateIdentityRecovery = fixture_mode == "roster-only" and arg[2] == "late-identity"
+env.hostedRosterLateIdentity = fixture_mode == "roster-only" and arg[2] == "late-identity-hosted"
+env.rosterLateIdentityRecovery = env.hostedRosterLateIdentity
+    or (fixture_mode == "roster-only" and arg[2] == "late-identity")
 local transient_screenshot_failure = fixture_mode == "screenshot-failure"
 local persistent_screenshot_failure = fixture_mode == "screenshot-always-fail"
 local screenshot_event_failure = fixture_mode == "screenshot-event-failure"
@@ -262,7 +264,8 @@ C_LFGList.HasActiveEntryInfo = function()
         return false
     end
     if env.lfgRosterOverflow then error("injected unreadable listing probe") end
-    return fixture_mode ~= "roster-join-inspect" and not env.rosterLateIdentityRecovery
+    return fixture_mode ~= "roster-join-inspect"
+        and (not env.rosterLateIdentityRecovery or env.hostedRosterLateIdentity)
 end
 C_LFGList.GetActiveEntryInfo = function()
     gameplay_lfg_read_calls = gameplay_lfg_read_calls + 1
@@ -1281,10 +1284,20 @@ if env.rosterLateIdentityRecovery then
         end
         return originalGUID(unit)
     end
+    if env.hostedRosterLateIdentity then
+        env.unit_data.party1.specID = 0
+        C_PaperDollInfo.GetInspectItemLevel = function() return 720 end
+        NotifyInspect = function(unit)
+            assert(unit == "party1", "fixture inspected an already resolved member")
+            env.hostedInspectRequests = (env.hostedInspectRequests or 0) + 1
+            env.hostedInspectRequestedAt = now
+        end
+    end
 end
 for _ = 1, (overflow_interaction_close
              or overflow_interaction_close_awaiting) and 5000
         or (overflow_mode or listing_recreate) and 2500
+        or env.hostedRosterLateIdentity and 3200
         or env.rosterLateIdentityRecovery and 2400
         or env.lfgRosterOverflow and 800
         or (screenshot_event_timeout or screenshot_late_timeout) and 650 or 360 do
@@ -1335,6 +1348,16 @@ for _ = 1, (overflow_interaction_close
         assert(not env.rosterRecoveryReads and harness.RosterLoadRetryState().exhausted,
             "ordinary scans repeatedly sampled the roster during recovery backoff")
         env.rosterBackoffChecked = true
+    end
+    if env.hostedRosterLateIdentity and env.hostedInspectRequests == 1
+       and now >= env.hostedInspectRequestedAt + 5.0 then
+        assert(harness.RosterInspectFailureState(env.unit_data.party1.guid).failures == 1,
+            "hosted roster recovery did not own the silence timeout for the first inspect")
+    elseif env.hostedRosterLateIdentity and env.hostedInspectRequests == 2
+       and not env.hostedInspectResolvedAt then
+        env.hostedInspectResolvedAt = now
+        env.unit_data.party1.specID = 256
+        event_frame.scripts.OnEvent(event_frame, "INSPECT_READY", env.unit_data.party1.guid)
     end
 
     if env.qrWatchdog and not env.qrFailureLifted
@@ -3497,6 +3520,11 @@ elseif env.rosterLateIdentityRecovery then
         "late roster recovery bypassed the backoff or sent more than one pair")
     assert(not harness.RosterLoadRetryState().exhausted,
         "complete roster did not retire recovery backoff")
+    if env.hostedRosterLateIdentity then
+        assert(env.hostedInspectResolvedAt and screenshot_times[3] >= env.hostedInspectResolvedAt
+               and screenshot_times[3] < env.hostedInspectResolvedAt + 3,
+            "the completed inspect did not promptly unblock the hosted roster")
+    end
 elseif roster_only then
     assert(#screenshot_times == 2, string.format(
         "changed roster-only snapshot got %d captures instead of exactly two",

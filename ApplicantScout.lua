@@ -4479,6 +4479,7 @@ entryCreationKeyState.ClearRosterInspectBatchState = function()
 end
 entryCreationKeyState.ClearRosterLoadRetryState = function()
     entryCreationKeyState.rosterLoadRetryDeadline = nil
+    entryCreationKeyState.rosterLoadRecoveryDeadline = nil
     entryCreationKeyState.rosterLoadRetrySessionGen = nil
     entryCreationKeyState.rosterLoadRetryAttempt = 0
     entryCreationKeyState.rosterLoadRetryReady = true
@@ -7330,9 +7331,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         and entryCreationKeyState.qrOverflowState.rosterIncomplete == true
     local rosterLoadReady = entryCreationKeyState.ShouldAttemptRosterLoad()
     local rosterRecoveryProbe = false
-    if rosterLoadReady then
-        entryCreationKeyState.rosterLoadRecoveryDeadline = nil
-    elseif not force and not terminalClear and not rosterLoadDeferredByOverflow
+    if not rosterLoadReady and not force and not terminalClear and not rosterLoadDeferredByOverflow
        and entryCreationKeyState.rosterLoadRetryExhausted then
         -- A unit can become readable without any membership event. Once the
         -- short retries are exhausted, sample on the existing ticker at a slow
@@ -7349,8 +7348,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
         and not terminalClear
         and (rosterLoadDeferredByOverflow or not (rosterLoadReady or rosterRecoveryProbe))
     local rosterInspectPending = false
-    if not terminalClear and not rosterLoadDeferred and not rosterRecoveryProbe
-       and applicantIDs ~= nil then
+    if not terminalClear and not rosterLoadDeferred and applicantIDs ~= nil then
         -- Always give unresolved party data timeout/failure-budget ownership.
         -- Applicants only control whether the screenshot waits for that batch;
         -- they must not bypass the inspect lifecycle itself.
@@ -7359,7 +7357,7 @@ MaybeTriggerScreenshot = function(force, entryHint, terminalClear, lfgReadsAllow
     end
     -- A joining member needs the roster as soon as identities are available.
     -- Keep the inspect batch running so specialization and item level can follow.
-    if not force
+    if not force and not rosterRecoveryProbe
        and applicantIDs ~= nil
        and #applicantIDs == 0
        and entryCreationKeyState.lastEmittedApplicantCount == 0
