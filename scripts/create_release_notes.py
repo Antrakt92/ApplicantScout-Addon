@@ -12,9 +12,10 @@ _SHORTENED_LIMIT = 120_000
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 _SEMVER_TAG = re.compile(rf"^v(?P<version>{_SEMVER})$")
-_LEVEL_TWO_HEADING = re.compile(
-    r"(?m)^##[ \t]+(?P<title>[^\n]*\S)[ \t]*$"
-)
+_LEVEL_TWO_HEADING = re.compile(r"(?m)^ {0,3}##[ \t]+(?P<title>\S[^\n]*?)[ \t]*$")
+_UNRELEASED = re.compile(r"^\[?Unreleased\b", re.IGNORECASE)
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+_INLINE_MARKER = re.compile(r"(?<!\\)(?:`+|<!--)|-->")
 _RELEASE_HEADING = re.compile(
     rf"^(?P<version>{_SEMVER})[ \t]+-[ \t]+\S.*$"
 )
@@ -22,6 +23,41 @@ _RELEASE_HEADING = re.compile(
 
 class ReleaseNotesError(ValueError):
     """The changelog cannot produce notes for the requested exact tag."""
+
+
+def _section_headings(text: str) -> list[re.Match[str]]:
+    # Keep offsets in the original text so the GitHub link lands on the right line.
+    headings = []
+    fence = ""
+    comment = False
+    for line in re.finditer(r"[^\n]+", text):
+        body = line.group()
+        delimiter = _FENCE.match(body)
+        if fence:
+            if delimiter and delimiter[1].startswith(fence) and not delimiter[2].strip():
+                fence = ""
+            continue
+        if not comment:
+            if delimiter and (delimiter[1][0] == "~" or "`" not in delimiter[2]):
+                fence = delimiter[1]
+                continue
+            heading = _LEVEL_TWO_HEADING.match(text, line.start())
+            if heading:
+                headings.append(heading)
+        # A comment can start after visible copy. Literal markers in code stay inert.
+        inline = ""
+        for marker in _INLINE_MARKER.finditer(body):
+            token = marker.group()
+            if comment:
+                comment = token != "-->"
+            elif token.startswith("`"):
+                if not inline or token == inline:
+                    inline = "" if inline else token
+            elif not inline and token == "<!--":
+                comment = True
+    if comment or fence:
+        raise ReleaseNotesError("Unclosed HTML comment or code fence in CHANGELOG")
+    return headings
 
 
 def _release_day(title: str) -> str:
@@ -93,9 +129,9 @@ def extract_release_notes(changelog: str, tag: str) -> str:
     target_version = tag_match.group("version")
 
     normalized = changelog.replace("\r\n", "\n").replace("\r", "\n")
-    headings = list(_LEVEL_TWO_HEADING.finditer(normalized))
+    headings = _section_headings(normalized)
     unreleased = [
-        heading for heading in headings if heading.group("title") == "Unreleased"
+        heading for heading in headings if _UNRELEASED.match(heading["title"])
     ]
     if len(unreleased) > 1:
         raise ReleaseNotesError(
@@ -134,18 +170,13 @@ def extract_release_notes(changelog: str, tag: str) -> str:
 
     end = releases[1][0].start() if len(releases) > 1 else len(normalized)
     section = normalized[current_heading.start() : end].strip()
-    content_lines = section.splitlines()[1:]
-    visible_copy = re.sub(
-        r"<!--.*?-->",
-        "",
-        "\n".join(content_lines),
-        flags=re.DOTALL,
-    )
+    # A comment can start on the title line and extend into the release copy.
+    visible_section = re.sub(r"<!--.*?-->", "", section, flags=re.DOTALL)
     if not any(
         line.strip()
         and not line.lstrip().startswith("#")
         and re.fullmatch(r"[ \t]{0,3}(?:[-*_][ \t]*){3,}", line) is None
-        for line in visible_copy.splitlines()
+        for line in visible_section.splitlines()[1:]
     ):
         raise ReleaseNotesError(
             f"CHANGELOG release section {target_version} has no release copy"

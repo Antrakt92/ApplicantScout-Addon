@@ -371,7 +371,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or
               $Draft.tagName -cne $env:RELEASE_TAG -or
               [string]$Draft.name -cne $env:RELEASE_TAG -or
-              $DraftBody -cne $ExpectedReleaseBody -or
+              -not [StringComparer]::Ordinal.Equals($DraftBody, $ExpectedReleaseBody) -or
               -not [bool]$Draft.isDraft -or
               [bool]$Draft.isPrerelease -or
               @($Draft.assets).Count -ne $Expected.Count) {
@@ -414,7 +414,7 @@ jobs:
             if ($LASTEXITCODE -eq 0 -and
                 $Published.tag_name -ceq $env:RELEASE_TAG -and
                 [string]$Published.name -ceq $env:RELEASE_TAG -and
-                $PublishedBody -ceq $ExpectedReleaseBody -and
+                [StringComparer]::Ordinal.Equals($PublishedBody, $ExpectedReleaseBody) -and
                 $Published.draft -is [bool] -and -not $Published.draft -and
                 $Published.prerelease -is [bool] -and -not $Published.prerelease -and
                 $Published.immutable -is [bool] -and $Published.immutable -and

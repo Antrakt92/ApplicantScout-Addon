@@ -871,9 +871,9 @@ def test_release_and_recovery_publish_validated_cumulative_notes():
         assert "--notes-file CHANGELOG.md" not in publish
         assert "--json tagName,name,body,isDraft,isPrerelease,assets" in publish
         assert f"[string]$Draft.name -cne {tag_expression}" in publish
-        assert "$DraftBody -cne $ExpectedReleaseBody" in publish
+        assert "-not [StringComparer]::Ordinal.Equals($DraftBody, $ExpectedReleaseBody)" in publish
         assert f"[string]$Published.name -ceq {tag_expression}" in publish
-        assert "$PublishedBody -ceq $ExpectedReleaseBody" in publish
+        assert "[StringComparer]::Ordinal.Equals($PublishedBody, $ExpectedReleaseBody)" in publish
         publication = publish[publish.index("gh release edit") :]
         assert f"--title {tag_expression}" in publication
         assert "--notes-file $ReleaseNotesPath" in publication
@@ -2292,7 +2292,7 @@ def test_readme_uses_local_anonymized_public_overlay_media():
         r"<details>\s*<summary>Raid applicants and group view</summary>"
         r".*?applicantscout-curseforge-raid-party-overlay\.jpg.*?</details>",
         readme,
-        re.S,
+        re.DOTALL,
     )
 
 

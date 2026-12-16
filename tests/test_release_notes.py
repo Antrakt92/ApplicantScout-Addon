@@ -42,6 +42,59 @@ def test_release_notes_include_complete_released_history():
     assert notes.endswith("\n")
 
 
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [("<!--", "-->"), ("```markdown", "```"), ("  ~~~~", "  ~~~~~")],
+)
+def test_examples_inside_unreleased_cannot_be_published(opening, closing):
+    source = _changelog().replace(
+        "- Future work.",
+        f"{opening}\n## 2.0.0 - 23-Jul-2026\n- Hidden draft.\n{closing}",
+    )
+    with pytest.raises(ReleaseNotesError, match="top release is 1.2.3"):
+        extract_release_notes(source, "v2.0.0")
+    assert extract_release_notes(source, "v1.2.3") == extract_release_notes(
+        _changelog(), "v1.2.3"
+    )
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [("<!--", "-->"), ("````markdown\n```", "````"), ("~~~\n<!--", "~~~")],
+)
+def test_continuation_never_splits_markdown_examples(opening, closing):
+    example = f"{opening}\n## 1.2.1 - 20-Jul-2026\n" + "b" * 6100 + f"\n{closing}"
+    source = _changelog(current_copy="- " + "a" * 117_000 + "\n" + example)
+    source += "c" * 9000
+    expected_line = source.splitlines().index("## 1.2.2 - 21-Jul-2026 - Older release") + 1
+    notes = extract_release_notes(source.replace("\n", "\r\n"), "v1.2.3")
+    assert example + "\n\n[Continue from 21-Jul-2026]" in notes
+    assert notes.endswith(f"?plain=1#L{expected_line})\n")
+
+
+def test_comment_opened_in_title_cannot_substitute_for_current_copy():
+    source = _changelog(current_copy="- Hidden copy.\n-->").replace(
+        "Current release", "Current release <!--"
+    )
+    with pytest.raises(ReleaseNotesError, match="no release copy"):
+        extract_release_notes(source, "v1.2.3")
+
+
+def test_literal_comment_marker_and_nested_fence_do_not_hide_real_release():
+    source = _changelog().replace(
+        "- Future work.", "- Type `<!--` here. <!--\n~~~\n## Example\n-->"
+    )
+    assert extract_release_notes(source, "v1.2.3") == extract_release_notes(
+        _changelog(), "v1.2.3"
+    )
+
+
+@pytest.mark.parametrize("opening", ["<!--", "```md", "~~~"])
+def test_unterminated_block_cannot_hide_older_entries(opening):
+    with pytest.raises(ReleaseNotesError, match="Unclosed"):
+        extract_release_notes(_changelog(current_copy=f"- Copy.\n{opening}"), "v1.2.3")
+
+
 def test_release_notes_writer_normalizes_newlines(tmp_path: Path):
     changelog = tmp_path / "CHANGELOG.md"
     output = tmp_path / "nested" / "release-notes.md"
@@ -70,6 +123,35 @@ def test_release_notes_accept_empty_unreleased_section():
     assert extract_release_notes(changelog, "v1.2.3") == extract_release_notes(
         _changelog(), "v1.2.3"
     )
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "  ## Unreleased",
+        "## [Unreleased] ##",
+        "## Unreleased <!-- TODO -->",
+        "## Unreleased - upcoming",
+    ],
+)
+def test_future_copy_is_only_allowed_before_the_first_release(heading):
+    source = _changelog().replace("## Unreleased", heading)
+    assert extract_release_notes(source, "v1.2.3") == extract_release_notes(
+        _changelog(), "v1.2.3"
+    )
+    released = _changelog().split("- Future work.\n\n")[1]
+    with pytest.raises(ReleaseNotesError, match="Unreleased must be the first"):
+        extract_release_notes(released + f"\n{heading}\n- Future work.", "v1.2.3")
+
+
+@pytest.mark.parametrize("indent", [" ", "  ", "   "])
+def test_indented_release_belongs_to_the_same_calendar_day(indent):
+    source = _changelog().replace("## 1.2.2", indent + "## 1.2.2")
+    source += "\n## 1.2.1 - 21-Jul-2026\n- " + "x" * 125_000
+    notes = extract_release_notes(source, "v1.2.3")
+    assert "1.2.2" not in notes
+    assert "[Continue from 21-Jul-2026]" in notes
+    assert notes.endswith("CHANGELOG.md?plain=1#L11)\n")
 
 
 def test_real_repository_release_notes_keep_complete_history_when_it_fits(tmp_path: Path):
