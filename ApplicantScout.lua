@@ -812,6 +812,21 @@ entryCreationKeyState.NormalizeSavedBoolean = function(value)
     return false
 end
 
+local function _IsFinitePositionNumber(v)
+    local POSITION_LIMIT = 100000
+    return not IsSecretValue(v) and type(v) == "number" and v == v
+           and v > -POSITION_LIMIT and v < POSITION_LIMIT
+end
+
+local function _NormalizeQRPosition(pos)
+    if not SafeTable(pos) then return 0, 0, false end
+    local x, y = pos.x, pos.y
+    if not (_IsFinitePositionNumber(x) and _IsFinitePositionNumber(y)) then
+        return 0, 0, false
+    end
+    return x, y, true
+end
+
 InitDB = function()
     if type(ApplicantScoutDB) ~= "table" then ApplicantScoutDB = {} end
     -- Old releases saved this position across reloads. That made the native
@@ -830,28 +845,9 @@ InitDB = function()
     for k, v in pairs(DB_DEFAULTS) do
         if ApplicantScoutDB[k] == nil then ApplicantScoutDB[k] = v end
     end
-    -- Canonicalize a persisted QR position written by another build: anything
-    -- that is not a finite {x,y} pair reverts to the default sentinel (nil),
-    -- mirroring _NormalizeQRPosition's validation (kept inline: that helper
-    -- is defined further down and InitDB must stay callable from ADDON_LOADED
-    -- without new chunk-level locals). Unknown keys are preserved for forward
-    -- compatibility — nothing is dropped here.
-    do
-        local persistedQRPosition = ApplicantScoutDB.qrFramePosition
-        if persistedQRPosition ~= nil then
-            local qrX, qrY
-            if type(persistedQRPosition) == "table" then
-                qrX, qrY = persistedQRPosition.x, persistedQRPosition.y
-            end
-            local function isFiniteQRCoord(v)
-                return type(v) == "number" and v == v
-                    and v > -100000 and v < 100000
-            end
-            if not (isFiniteQRCoord(qrX) and isFiniteQRCoord(qrY)) then
-                ApplicantScoutDB.qrFramePosition = nil
-            end
-        end
-    end
+    -- Validate exactly as at draw time. Preserve extra fields on a valid position.
+    local _, _, validPosition = _NormalizeQRPosition(ApplicantScoutDB.qrFramePosition)
+    if not validPosition then ApplicantScoutDB.qrFramePosition = nil end
     ApplicantScoutDB.autoMPlusPlaystyle =
         _NormalizeAutoMPlusPlaystyleToken(ApplicantScoutDB.autoMPlusPlaystyle)
     ApplicantScoutDB.autoHiMessage =
@@ -1725,21 +1721,6 @@ end
 -- One containing frame, sized to whatever QR version we just generated
 -- (adaptive). White background covers the entire frame; row-RLE pool of
 -- black-rectangle textures draws the QR data.
-local function _IsFinitePositionNumber(v)
-    local POSITION_LIMIT = 100000
-    return not IsSecretValue(v) and type(v) == "number" and v == v
-           and v > -POSITION_LIMIT and v < POSITION_LIMIT
-end
-
-local function _NormalizeQRPosition(pos)
-    if type(pos) ~= "table" then return 0, 0, false end
-    local x, y = pos.x, pos.y
-    if not (_IsFinitePositionNumber(x) and _IsFinitePositionNumber(y)) then
-        return 0, 0, false
-    end
-    return x, y, true
-end
-
 entryCreationKeyState.GetQRParentToFrameScale = function()
     if not (qrFrame and UIParent and qrFrame.GetEffectiveScale
             and UIParent.GetEffectiveScale) then return nil end

@@ -48,6 +48,16 @@ position_case("string coords", { x = "12", y = "-34" }, true)
 position_case("nan", { x = 0 / 0, y = 0 }, true)
 position_case("infinite", { x = math.huge, y = 0 }, true)
 position_case("out of range", { x = 1000000, y = 0 }, true)
+position_case("just inside limits", { x = 99999, y = -99999 }, false, 99999, -99999)
+position_case("upper limit", { x = 100000, y = 0 }, true)
+position_case("lower limit", { x = 0, y = -100000 }, true)
+
+local originalSecretCheck = issecretvalue
+local protectedPosition = { x = 17, y = -21 }
+issecretvalue = function(value) return value == protectedPosition or value == -4321 end
+position_case("protected coordinate", { x = 10, y = -4321 }, true)
+position_case("protected position", protectedPosition, true)
+issecretvalue = originalSecretCheck
 
 print = saved_print
 io.write("ok db-qr-position-canonicalization\n")
