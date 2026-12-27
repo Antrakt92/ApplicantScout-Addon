@@ -447,6 +447,31 @@ if scenario == "menu" or scenario == "menu-export" then
         print(json(items))
         return
     end
+    -- Slash commands may change state while the localized settings tab is open.
+    -- Synchronizing it must not cancel an in-progress edit or change the page.
+    local draft = named("ApplicantScoutMenuGreeting")
+    draft:SetFocus()
+    draft:SetText("unsaved greeting")
+    local style = button(language.menu[4] .. ": " .. language.menu[18])
+    for _, step in ipairs({
+        {"playstyle learning", 16}, {"playstyle carry", 19}, {"competitive off", 15},
+        {"playstyle relaxed", 17}, {"competitive on", 18},
+    }) do
+        SlashCmdList.APSCOUT(step[1])
+        assert(style.text == language.menu[4] .. ": " .. language.menu[step[2]],
+            "stale settings label after " .. step[1])
+    end
+    for _, step in ipairs({
+        {"debug on", 8, true}, {"nodebug", 8, false}, {"qrvisible", 7, true},
+        {"off", 7, false}, {"on", 3, true},
+    }) do
+        SlashCmdList.APSCOUT(step[1])
+        assert(named("ApplicantScoutMenuCheck" .. step[2]).checked == step[3],
+            "stale settings checkbox after " .. step[1])
+    end
+    assert(draft.focused and draft.text == "unsaved greeting" and hub.shown and shown(),
+        "slash command disrupted an active settings edit")
+    draft.scripts.OnEscapePressed(draft)
     for index, key in pairs({[3] = "enabled", [6] = "autoHiGreetNewPartyMembers",
         [7] = "qrAlwaysVisible", [8] = "debug"}) do
         local control = named("ApplicantScoutMenuCheck" .. index)

@@ -181,7 +181,7 @@ local lastSnapshotHash, lastShotTime, pendingShotDirty,
       lastQREncodeError
 
 -- The settings section is created lazily inside the shared setup window.
-local settingsFrame, enabledCheckbox
+local settingsFrame, syncSettingsValues
 local settingsFrameAttached = false
 
 local lfgEntryCreationHookState = {
@@ -8647,7 +8647,6 @@ end
 _SetEnabled = function(flag)
     flag = not not flag  -- coerce 1/nil → strict bool so equality compare is sane
     if flag == ApplicantScoutDB.enabled then
-        if enabledCheckbox then enabledCheckbox:SetChecked(flag) end
         if not flag then
             _RunDisabledCleanup()
         end
@@ -8665,10 +8664,6 @@ _SetEnabled = function(flag)
     else
         _RunDisabledCleanup()
         APSPrint("disabled (kill switch — no scans, no emits)")
-    end
-    -- Sync GUI checkbox if attached. Slash refresh without waiting for OnShow.
-    if enabledCheckbox then
-        enabledCheckbox:SetChecked(flag)
     end
     if entryCreationKeyState.RefreshCompanionSetupForGameplay then
         entryCreationKeyState.RefreshCompanionSetupForGameplay()
@@ -9968,6 +9963,9 @@ SlashCmdList.APSCOUT = function(msg)
     else
         PrintHelp()
     end
+    -- Slash commands can change several controls at once (off clears QR).
+    -- Leave in-progress edits, navigation and font retries alone.
+    if settingsFrame and settingsFrame:IsShown() then syncSettingsValues() end
 end
 
 
@@ -10588,20 +10586,27 @@ do
         end
 
         local styleTokens = {"disabled", "Learning", "FunRelaxed", "FunSerious", "Expert"}
-        refreshSettings = function(language)
-            local captions = language.menu
-            for index, region in pairs(menuLabels) do region:SetText(captions[index]) end
-            for index, control in pairs(menuChecks) do
-                control.label:SetText(index == 20 and language.ui.noAuto or captions[index])
-                local key = control.key
-                control:SetChecked(ApplicantScoutDB[key])
+        local settingsCaptions
+        syncSettingsValues = function()
+            if not settingsCaptions or not settingsView then return end
+            for _, control in pairs(menuChecks) do
+                control:SetChecked(ApplicantScoutDB[control.key])
             end
-            for index, control in pairs(menuActions) do control:SetText(captions[index]) end
             local style = 1
             for index, token in ipairs(styleTokens) do
                 if ApplicantScoutDB.autoMPlusPlaystyle == token then style = index end
             end
-            styleButton:SetText(captions[4] .. ": " .. captions[14 + style])
+            styleButton:SetText(settingsCaptions[4] .. ": " .. settingsCaptions[14 + style])
+        end
+        refreshSettings = function(language)
+            local captions = language.menu
+            settingsCaptions = captions
+            for index, region in pairs(menuLabels) do region:SetText(captions[index]) end
+            for index, control in pairs(menuChecks) do
+                control.label:SetText(captions[index])
+            end
+            for index, control in pairs(menuActions) do control:SetText(captions[index]) end
+            syncSettingsValues()
             if not greeting:HasFocus() then greeting:SetText(ApplicantScoutDB.autoHiMessage) end
             settingsDescription:SetText(captions[14])
         end
@@ -10652,7 +10657,6 @@ do
                         refresh()
                     end)
                     menuChecks[index] = control
-                    if index == 3 then enabledCheckbox = control end
                 end
                 check(3, "enabled", 0, _SetEnabled)
                 styleButton = action(nil, 32, -40, 556, function()
