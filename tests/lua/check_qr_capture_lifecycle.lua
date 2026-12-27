@@ -113,6 +113,7 @@ local roster_only = fixture_mode == "roster-only"
     or fixture_mode == "roster-join-inspect"
     or fixture_mode == "roster-change-during-screenshot"
 env.hostedRosterLateIdentity = fixture_mode == "roster-only" and arg[2] == "late-identity-hosted"
+env.rosterChurn = fixture_mode == "roster-only" and arg[2] == "roster-churn"
 env.rosterLateIdentityRecovery = env.hostedRosterLateIdentity
     or (fixture_mode == "roster-only" and arg[2] == "late-identity")
 local transient_screenshot_failure = fixture_mode == "screenshot-failure"
@@ -218,6 +219,7 @@ GetNumGroupMembers = function()
     gameplay_group_member_count_calls = gameplay_group_member_count_calls + 1
     if env.lfgRosterOverflow then return 40 end
     if fixture_mode == "idle-shotnow-lfg-unknown" then return 0 end
+    if env.rosterChurn and not env.joinedAt then return 2 end
     if roster_only then return 5 end
     if lfg_read_transient or lfg_read_partial_identity then return 0 end
     return 2
@@ -264,11 +266,12 @@ C_LFGList.HasActiveEntryInfo = function()
         return false
     end
     if env.lfgRosterOverflow then error("injected unreadable listing probe") end
-    return fixture_mode ~= "roster-join-inspect"
+    return not env.rosterChurn and fixture_mode ~= "roster-join-inspect"
         and (not env.rosterLateIdentityRecovery or env.hostedRosterLateIdentity)
 end
 C_LFGList.GetActiveEntryInfo = function()
     gameplay_lfg_read_calls = gameplay_lfg_read_calls + 1
+    if env.rosterChurn then return nil end
     if env.lfgRosterPhase == "unknown" then
         return { name = "Unverified listing", comment = "Must not be exported" }
     end
@@ -303,6 +306,15 @@ C_LFGList.GetApplicantMemberInfo = function(id, member_index)
 end
 
 local now = 1000
+if env.rosterChurn then
+    env.arrivals = {}
+    for i = 2, 4 do
+        env.arrivals[i] = env.unit_data["party" .. i]
+        env.arrivals[i].specID = 0
+        env.arrivals[i].ilvl = 0
+        env.unit_data["party" .. i] = nil
+    end
+end
 if fixture_mode == "roster-join-inspect" then
     env.unit_data.party1.specID = 0
     NotifyInspect = function(unit)
@@ -1429,6 +1441,24 @@ for _ = 1, (overflow_interaction_close
             chat_lockdown = false
             event_frame.scripts.OnEvent(event_frame, "SCREENSHOT_SUCCEEDED")
         end
+    end
+
+    if env.rosterChurn and now >= 1005 and not screenshot_times[3] then
+        if not env.joinedAt then
+            assert(#screenshot_times == 2 and harness.LastPayloadRosterCount() == 2,
+                "expected the initial two-player roster to settle first")
+            env.joinedAt = now
+            C_PaperDollInfo.GetInspectItemLevel = function() return 0 end
+            NotifyInspect = function() env.rosterInspectRequested = true end
+            for i = 2, 4 do env.unit_data["party" .. i] = env.arrivals[i] end
+        end
+        -- Repeated notifications must not extend the first inspect deadline.
+        if not env.nextRosterEvent or now >= env.nextRosterEvent then
+            harness.FireEvent("GROUP_ROSTER_UPDATE")
+            env.nextRosterEvent = now + 0.48
+        end
+        assert(now - env.joinedAt < 4,
+            "repeated roster events starved the updated group while inspect was pending")
     end
 
     if fixture_mode == "roster-join-inspect" then
@@ -3525,6 +3555,10 @@ elseif env.rosterLateIdentityRecovery then
                and screenshot_times[3] < env.hostedInspectResolvedAt + 3,
             "the completed inspect did not promptly unblock the hosted roster")
     end
+elseif env.rosterChurn then
+    assert(env.rosterInspectRequested and harness.LastPayloadRosterCount() == 5
+           and #screenshot_times == 4 and screenshot_times[3] - env.joinedAt >= 2,
+        "updated group must keep the initial preflight and deliver one pair of snapshots")
 elseif roster_only then
     assert(#screenshot_times == 2, string.format(
         "changed roster-only snapshot got %d captures instead of exactly two",

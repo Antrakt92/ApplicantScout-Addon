@@ -944,6 +944,8 @@ StartSession = function()
     entryCreationKeyState.rioMPlusSummaryCache = {}
     entryCreationKeyState.lastQuietFullPartySignature = nil
     entryCreationKeyState.lastPayloadQuietFullPartySignature = nil
+    -- Roster events can precede StartSession. Their timer belongs to the old generation.
+    entryCreationKeyState.ClearRosterCompositionChanged()
     entryCreationKeyState.MarkRosterCompositionChanged()
     entryCreationKeyState.ClearRosterInspectBatchState()
     entryCreationKeyState.ClearRosterInspectFailureState()
@@ -4504,6 +4506,9 @@ entryCreationKeyState.MarkRosterCompositionChanged = function()
     entryCreationKeyState.rosterChangedSinceLastPayload = true
     entryCreationKeyState.transportDirtyGeneration =
         (entryCreationKeyState.transportDirtyGeneration or 0) + 1
+    -- Bound the wait from the first unsent change. Repeated notifications
+    -- still invalidate pending work, but must not keep postponing the QR.
+    if entryCreationKeyState.rosterChangePreflightDeadline then return end
     local now = GetTime and GetTime() or 0
     local delay = entryCreationKeyState.ROSTER_CHANGE_PREFLIGHT_DEADLINE_S
     entryCreationKeyState.rosterChangePreflightDeadline = now + delay

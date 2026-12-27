@@ -3986,6 +3986,16 @@ def test_joined_roster_captures_before_inspect_and_sends_enrichment(pytestconfig
     )
 
 
+def test_repeated_roster_events_do_not_extend_pending_inspect_deadline(pytestconfig):
+    output = _run_lua_script(
+        pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-only", "roster-churn",
+    ).strip()
+
+    assert output.splitlines()[-1] == (
+        "ok qr-capture-lifecycle mode=roster-only shots=4 attempts=4"
+    )
+
+
 def test_screenshot_completion_preserves_newer_queued_roster(pytestconfig):
     output = _run_lua_script(
         pytestconfig, LUA_QR_CAPTURE_LIFECYCLE_CHECK, "roster-change-during-screenshot",
