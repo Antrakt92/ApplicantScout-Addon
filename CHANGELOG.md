@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.14.15 - 27-Dec-2026 — More reliable party updates
+
+Paired release with ApplicantScout Companion `0.26.0`.
+
+### Addon
+
+- Keep repeated group updates from delaying the first roster capture. Refresh inspections for returning players even when their names appeared late.
+- Update the open settings window after slash commands without losing unfinished edits.
+- Reset invalid saved QR positions so the code can appear in its default location.
+
+### Companion
+
+- Open Party from the launcher before the first QR arrives and check capture progress and individual player status.
+- Remove departed players from filtered lists and clear stale pins. Keep cached results tied to the correct character.
+- Improve Mythic+ dungeon matching and ratings, screenshot handling, WoW detection and settings recovery.
+
 ## 0.14.14 - 15-Dec-2026 — Party roster recovery
 
 Paired release with ApplicantScout Companion `0.25.2`.
