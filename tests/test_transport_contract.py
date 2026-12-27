@@ -5084,7 +5084,7 @@ def test_roster_dirty_events_are_registered():
 
 
 @pytest.mark.requires_companion
-@pytest.mark.parametrize("mode", ["rejoin", "challenge"])
+@pytest.mark.parametrize("mode", ["rejoin", "challenge", "late-guid", "unknown-spec-event"])
 def test_roster_member_rejoin_refreshes_cached_payload_identity(pytestconfig, mode):
     output = _run_lua_script(pytestconfig, LUA_ROSTER_INSPECT_REJOIN_CHECK, mode)
     payloads = [bytes.fromhex(line.strip()) for line in output.splitlines() if line.strip()]

@@ -57,7 +57,18 @@ local function WritePayload(payload)
     io.write("\n")
 end
 
+local mode = arg and arg[1]
+if mode == "late-guid" then
+    env.unit_data.party1.guid = nil
+end
 env.start_session_quietly(harness)
+if mode == "unknown-spec-event" then
+    env.unit_data.party1.guid = nil
+    assert(harness.FireEvent)("PLAYER_SPECIALIZATION_CHANGED", "party1")
+end
+-- Polling can recover identity and populate inspect data before any
+-- further roster event. The next event may already be the departure.
+env.unit_data.party1.guid = "Player-11"
 WritePayload(assert(harness.BuildPayload)(entry, {}, false))
 
 if challengeMode then

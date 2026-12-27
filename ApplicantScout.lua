@@ -4260,6 +4260,14 @@ entryCreationKeyState.ResetRosterInspectDataCache = function()
     entryCreationKeyState.ReleaseOwnedRosterInspect()
 end
 
+entryCreationKeyState.TrackRosterInspectGUID = function(unit)
+    -- Polling can recover a GUID between roster events. Track it before
+    -- caching inspect data so a subsequent departure evicts that data.
+    local guid = entryCreationKeyState.UnitGUIDForRoster(unit)
+    if guid ~= "" then entryCreationKeyState.rosterInspectKnownGUIDs[guid] = true end
+    return guid
+end
+
 entryCreationKeyState.ReconcileRosterInspectMembership = function()
     local currentGUIDs = {}
     local expectedCount = entryCreationKeyState.CleanGroupMemberCount()
@@ -4317,21 +4325,15 @@ local function _MaybeRequestRosterInspect(unit, guid, isSelf)
     if entryCreationKeyState.RosterInspectRetryBlocked(guid, now) then
         return false, "retry-budget"
     end
-    if rosterInspectPendingGUID == guid
-       and (now - rosterInspectLastRequestTime) < ROSTER_INSPECT_TIMEOUT_S then
-        return false, "pending"
-    end
-    if rosterInspectPendingGUID
-       and rosterInspectPendingGUID ~= guid
-       and (now - rosterInspectLastRequestTime) < ROSTER_INSPECT_TIMEOUT_S then
-        return false, "pending"
-    end
     if rosterInspectPendingGUID then
+        local sameGUID = rosterInspectPendingGUID == guid
+        if (now - rosterInspectLastRequestTime) < ROSTER_INSPECT_TIMEOUT_S then
+            return false, "pending"
+        end
         -- Raid rows request inspection without waiting on the party batch.
         -- Retire and charge the previous request before replacing its owner.
-        local retryingTimedOutGUID = rosterInspectPendingGUID == guid
         entryCreationKeyState.RecordOwnedRosterInspectTimeout(now)
-        if retryingTimedOutGUID then return false, "retry-budget" end
+        if sameGUID then return false, "retry-budget" end
     end
     if (now - rosterInspectLastRequestTime) < ROSTER_INSPECT_THROTTLE_S then
         return false, "throttle"
@@ -4718,7 +4720,7 @@ entryCreationKeyState.FlushOrContinueRosterInspectBatch = function()
     local requestReason = nil
     _ForEachRosterUnit(function(unit)
         if not _UnitExistsForRoster(unit) then return false end
-        local guid = entryCreationKeyState.UnitGUIDForRoster(unit)
+        local guid = entryCreationKeyState.TrackRosterInspectGUID(unit)
         if guid == ""
            or (entryCreationKeyState.rosterInspectBatchSkippedGUIDs
                and entryCreationKeyState.rosterInspectBatchSkippedGUIDs[guid])
@@ -4786,7 +4788,7 @@ entryCreationKeyState.EnsureRosterInspectBatchBeforeSnapshot = function()
         local now = GetTime and GetTime() or 0
         _ForEachRosterUnit(function(unit)
             if not _UnitExistsForRoster(unit) then return false end
-            local guid = entryCreationKeyState.UnitGUIDForRoster(unit)
+            local guid = entryCreationKeyState.TrackRosterInspectGUID(unit)
             if guid ~= ""
                and not entryCreationKeyState.RosterUnitHasResolvedInspectData(unit, guid)
                and not entryCreationKeyState.RosterInspectRetryBlocked(guid, now) then
@@ -4934,7 +4936,7 @@ local function _BuildRosterRow(unit, unitIndex, subgroup, isRaid, fallbackRealm)
     if not _UnitExistsForRoster(unit) then return nil end
     local name, nameReason = _UnitFullNameForTransport(unit, fallbackRealm)
     if name == "" then return nil, nameReason end
-    local guid = entryCreationKeyState.UnitGUIDForRoster(unit)
+    local guid = entryCreationKeyState.TrackRosterInspectGUID(unit)
     if guid == "" then return nil, "unknown" end
     -- Follower-dungeon NPCs can occupy real party slots with Creature- (or
     -- similar non-player) GUIDs. Only Player- GUIDs transport as roster

@@ -127,7 +127,11 @@ end
 
 local raid1_guid = env.unit_data.raid1.guid
 build_raid_snapshot()
-now = now + 5
+now = now + 3
+build_raid_snapshot()
+assert(#requested_raid_units == 1 and requested_raid_units[1] == "raid1",
+    "pending raid inspect was reissued or replaced before timeout")
+now = now + 2
 build_raid_snapshot()
 assert(harness.RosterInspectFailureState(raid1_guid).failures == 1,
     "raid timeout did not charge the first GUID")
