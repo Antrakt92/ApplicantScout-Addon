@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.14.16 - 01-Jan-2027 — Fresh party details after rejoining
+
+Paired release with ApplicantScout Companion `0.26.1`.
+
+### Addon
+
+- Check specializations again when you leave and quickly rejoin the same players.
+- Cancel delayed greetings when you leave a group so they cannot reach your next party.
+
+### Companion
+
+- Keep Mythic+ Fit and dungeon details consistent across overlapping logs, single runs and changes in timed runs. Use logged experience to break close ties.
+- Reject invalid key levels and clear unfinished edits when you leave the party.
+- Keep cleared applicants from returning after a restart, refresh diagnostics on opening and protect unsaved settings during updates or exit.
+
 ## 0.14.15 - 27-Dec-2026 — More reliable party updates
 
 Paired release with ApplicantScout Companion `0.26.0`.
