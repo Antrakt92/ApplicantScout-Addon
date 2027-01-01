@@ -414,4 +414,28 @@ run_timer(0.5)
 assert(sent == 1 and timer_count(1.0) == 0,
     "group chat retry did not send exactly once once identity recovered")
 
+-- GROUP_LEFT can precede a clean zero count. Old timers must not deliver
+-- greetings to a different party when the membership changes in between.
+for _, count in ipairs({ 2, secret_guid }) do
+    reset_case()
+    member_count = 0
+    harness.SyncAutoHiInitialGroupState()
+    member_count = 2
+    harness.ScheduleAutoHiIfGroupJoined()
+    member_count = count
+    harness.FireEvent("GROUP_LEFT", 1, "Party-1")
+    member_count = 2
+    party_guids.party1 = "Player-202"
+    run_timer(5)
+    assert(sent == 0, "old join greeting escaped to the next party")
+
+    -- A later clean departure and genuine join still arm exactly once.
+    member_count = 0
+    harness.FireEvent("GROUP_LEFT", 1, "Party-2")
+    member_count = 2
+    harness.ScheduleAutoHiIfGroupJoined()
+    run_timer(5)
+    assert(sent == 1, "clean rejoin greeting did not recover")
+end
+
 fixture_print("auto-hi-party-sampling-ok")

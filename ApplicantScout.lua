@@ -8329,9 +8329,17 @@ local EVENT_HANDLERS = {
         end
         entryCreationKeyState.AdvanceGroupTransportGeneration()
         entryCreationKeyState.ClearLeaderKeystone()
+        -- A new party can contain the same GUIDs before the next scan.
+        -- Its first roster must not inherit the old specs or retry budget.
+        entryCreationKeyState.ClearRosterInspectBatchState()
+        entryCreationKeyState.ClearRosterInspectFailureState()
+        entryCreationKeyState.ResetRosterInspectDataCache()
         entryCreationKeyState.MarkRosterCompositionChanged()
         MarkDirty("groupleft")
-        entryCreationKeyState.ScheduleAutoHiIfGroupJoined()
+        -- Discard the departed party's delayed greetings even if the group
+        -- count still reflects the old party or cannot be read yet.
+        entryCreationKeyState.ClearAutoHiRuntimeState()
+        entryCreationKeyState.SyncAutoHiInitialGroupState()
     end,
     CHAT_MSG_ADDON                  = function(_, prefix, msg, channel, sender)
         if entryCreationKeyState.challengeDormant then return end

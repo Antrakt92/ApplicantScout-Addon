@@ -76,6 +76,11 @@ if challengeMode then
     assert(harness.FireEvent)("CHALLENGE_MODE_START")
     assert(harness.QRTransportState().challengeDormant,
         "challenge start did not enter dormancy")
+elseif mode == "rapid-regroup" then
+    -- GROUP_LEFT is synchronous, but the next coalesced roster event may
+    -- already show the same players in a new party, before any scan tick.
+    groupCount = 0
+    assert(harness.FireEvent)("GROUP_LEFT", 1, "Party-1")
 else
     env.unit_data.party1 = nil
     groupCount = 4
